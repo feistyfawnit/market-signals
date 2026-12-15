@@ -1,8 +1,7 @@
 name: Deploy to EC2
 
+# Paused Dec 2026: EC2 host shut down, moving provider. Restore the push trigger and re-enable in Actions once a new host is set.
 on:
-  push:
-    branches: [main, master]
   workflow_dispatch:
 
 jobs:

@@ -1,6 +1,6 @@
 # LucidLynx Market Signals — Roadmap
 
-*Last updated: May 2026. Live on AWS EC2 (eu-west-1). For deeper architecture notes see `architecture.md`; for risk decisions see `risk-register.md`; for full signal-design narrative see `project-log.md`.*
+*Last updated: Dec 2026. Paused: AWS EC2 host shut down, moving provider. For deeper architecture notes see `architecture.md`; for risk decisions see `risk-register.md`; for full signal-design narrative see `project-log.md`.*
 
 ---
 
@@ -30,7 +30,7 @@ Phase 4 is gated on live-vs-paper parity, not calendar time. Each phase unlocks 
 **Gate**: ≥20 crypto auto-executed trades with live-vs-paper slippage ≤ 0.15% mean absolute difference
 - Compare `entry_price` (live IG snapshot) vs `entryPrice` (paper Binance/IG mid-price) in `position_outcomes`
 - If live fills are consistently worse than paper by >0.15%, the spread guard needs tightening before extending
-- **Action**: flip `auto-execute-enabled: true` for S&P 500 (best forward performer), observe 10 trades, then DAX/Gold/Silver
+- **Action**: flip `auto-execute-enabled: true` for S&P 500 (best forward performer), observe 10 trades, then DAX/Gold/Silver. S&P done Jul 16 2026 (67% win, +€334 net).
 
 ### Phase 3 — Full auto-execute (⏳ pending Phase 2 data)
 **Gate**: ≥50 total auto-executed trades across all instruments with:
@@ -109,7 +109,7 @@ Phase 4 is gated on live-vs-paper parity, not calendar time. Each phase unlocks 
 
 1. **Forward-monitor May 22 filters** — review `filter_event_counts.EMA_SLOPE_FLAT` and `DIP_DEDUPE` weekly via the P&L report's suppressions table. Tune `ema-slope-min-pct` if real trend days are over-suppressed.
 2. **Monitor Phase 5 filters** — watch logs for `RISK-OFF SUPPRESSED`, `RISK-ON SUPPRESSED`, and `HIGH VOLATILITY SUPPRESSED` to verify correlation + volatility filters keep working as instrument set evolves.
-3. **Paper trade only** — do not enable Phase 4 auto-exec (`TRADING_AUTO_EXECUTION_ENABLED=false`).
+3. **Demo account only**: auto-execute is live on the IG demo account for crypto + S&P (Jul 2026). Do not switch to the live IG API (Phase 4 gate).
 4. **Pull reports nightly** — `make pull-reports` or the crontab entry in `troubleshooting.md` keeps the local P&L + CSVs in sync.
 5. **Add `DEEPSEEK_API_KEY`** when you want richer Telegram context (preferred over `CLAUDE_API_KEY` going forward).
 

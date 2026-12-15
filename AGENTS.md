@@ -97,6 +97,8 @@ If proposing a new feature that sounds similar: check `docs/project-log.md` firs
 
 ## Deployment
 
+**Paused (Dec 2026):** EC2 host is shut down while moving provider. deploy.yml is manual-only and disabled in Actions; the weekly backup schedule is off. Pushes to main do not deploy.
+
 Primary path: **git push to `main`** → GitHub Actions (`.github/workflows/deploy.yml`) auto-deploys to EC2 via SSH.
 - **Do NOT use `make ship` for normal deploys** — GHA is the canonical deploy path.
 - `make ship` / `make deploy` are available for manual/emergency deploys only.

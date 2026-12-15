@@ -1,9 +1,10 @@
 name: Backup EC2 Data
 
 on:
-  schedule:
-    # Run every Sunday at 04:00 UTC (1 hour after archival runs at 03:00)
-    - cron: '0 4 * * SUN'
+  # Paused Dec 2026: EC2 host shut down, moving provider.
+  # schedule:
+  #   # Run every Sunday at 04:00 UTC (1 hour after archival runs at 03:00)
+  #   - cron: '0 4 * * SUN'
   workflow_dispatch:
     inputs:
       reason:

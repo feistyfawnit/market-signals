@@ -23,8 +23,8 @@ A production-grade Spring Boot service that monitors financial instruments for m
 
 ## Deployment
 
-- **AWS Free Tier** (primary): EC2 t3.micro in Dublin (`eu-west-1`), 12 months free, ~€15/month after
-- **CI/CD**: GitHub Actions workflow for auto-deploy on push to `main`
+- **AWS Free Tier**: EC2 t3.micro in Dublin (`eu-west-1`) was the primary host until Dec 2026 and is currently shut down while moving provider
+- **CI/CD**: GitHub Actions deploy workflow (paused: manual-only, disabled)
 - See `docs/remote-deployment.md` for full setup (manual or Terraform)
 
 ## Tech Stack

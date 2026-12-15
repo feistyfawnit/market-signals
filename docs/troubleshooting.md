@@ -75,13 +75,13 @@ Current rough mix:
 
 ## Single Instance Rule — Never Run Local + AWS Simultaneously
 
-**AWS EC2 is the primary instance.** Running both local and AWS at the same time doubles IG API data point consumption (~900+ extra points/day) and can exhaust the 10,000/week allowance mid-week.
+**One instance only.** AWS EC2 was the primary host (shut down Dec 2026). Running both local and AWS at the same time doubles IG API data point consumption (~900+ extra points/day) and can exhaust the 10,000/week allowance mid-week.
 
 `make up` is guarded — it will refuse to start and print a warning unless you pass `LOCAL_RUN=yes`:
 
 ```bash
 make up LOCAL_RUN=yes   # deliberate local run (e.g. dev/testing)
-make ship               # normal path — deploy to AWS and watch logs
+make ship               # manual/emergency deploy only (GHA is canonical; paused Dec 2026)
 ```
 
 **If you accidentally started local:** run `make down` immediately, then check IG budget by reviewing logs for the number of warmup/poll calls made.
@@ -115,7 +115,7 @@ make ship               # normal path — deploy to AWS and watch logs
 | `make remote-logs` | Mac → SSH → EC2 | Tail live EC2 logs |
 | `make ship` | Mac → SSH → EC2 | Deploy then tail (one command) |
 
-**Note:** `make logs` and `make remote-logs` are independent — local Docker can run alongside AWS at the same time.
+**Note:** `make logs` and `make remote-logs` are independent commands, but never run local and AWS instances at the same time (see above).
 
 ---
 

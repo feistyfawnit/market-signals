@@ -1,7 +1,7 @@
 # Remote Deployment Guide
 
 *AWS (primary), Oracle Cloud, and Alibaba Cloud options*
-*Last updated: May 2026*
+*Last updated: Dec 2026*
 
 ---
 
@@ -9,10 +9,10 @@
 
 | Provider | Status | Cost |
 |----------|--------|------|
-| **AWS eu-west-1** | ✅ **ACTIVE** — t3.micro in Dublin, GHA auto-deploy on push to `main` | Free (12 months), then ~€15/mo |
+| **AWS eu-west-1** | ⏸️ **SHUT DOWN** (Dec 2026), free tier ended; moving provider. GHA deploy paused | Free (12 months), then ~€15/mo |
 | AWS us-west-2 | ❌ Terminated | — |
-| Oracle | ⏸️ Not needed — AWS working | €0 (if wanted later) |
-| Alibaba | ⏸️ Not needed — AWS working | ~€4/mo post-free-tier |
+| Oracle | Candidate replacement host | €0 (if wanted later) |
+| Alibaba | Candidate replacement host | ~€4/mo post-free-tier |
 
 ---
 
