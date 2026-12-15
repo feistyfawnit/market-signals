@@ -547,8 +547,7 @@ Based on historical signals (28 March – April 2026) and instrument characteris
 | **IG API** | 60 req/min | 6 instruments × 3 TFs = 18 req/min (at 300s interval = ~3.6 req/min avg) | ~56 remaining |
 | **Binance** | 1,200 weight/min | 4 instruments × 3 TFs = 12 req/min | ~1,188 remaining |
 
-Active IG instruments: DAX, FTSE, SActive IG instruments: DAX, FTSE, S&P, Nasdaq (indices), Oil/Brent, Silver (commodities). Gold disabled.P 500, Gold, Oil/Brent (indices/commodities). Nasdaq, Silver disabled. Stale DB records `CS.D.USCGC.TODAY.IP` + `CC.D.LCO.FSD.IP` disabled on 8 Apr.
-Stale DB records `CS.D.USCGC.TODAY.IP` + `CC.D.LCO.FSD.IP` disabled on 8 Apr.
+Active IG instruments: DAX, FTSE, S&P, Nasdaq (indices), Oil/Brent, Silver (commodities). Gold disabled. Stale DB records `CS.D.USCGC.TODAY.IP` + `CC.D.LCO.FSD.IP` disabled on 8 Apr.
 
 ---
 
