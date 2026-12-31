@@ -1,13 +1,18 @@
 package com.trading.rsi.controller;
 
+import com.trading.rsi.service.IGTradeHistoryService;
 import com.trading.rsi.service.IGTradingService;
 import com.trading.rsi.service.TelegramConfirmationService;
 import com.trading.rsi.service.TelegramNotificationService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Map;
 
 @RestController
@@ -16,6 +21,7 @@ import java.util.Map;
 public class TradingController {
 
     private final IGTradingService tradingService;
+    private final IGTradeHistoryService igTradeHistoryService;
     private final TelegramNotificationService telegramNotificationService;
     private final TelegramConfirmationService telegramConfirmationService;
 
@@ -25,6 +31,17 @@ public class TradingController {
                 "autoExecutionEnabled", tradingService.isAutoExecutionEnabled(),
                 "killSwitchActive", tradingService.isKillSwitchActive()
         ));
+    }
+
+    @GetMapping("/ig-history")
+    public ResponseEntity<IGTradeHistoryService.TradeHistoryResponse> igHistory(
+            @RequestParam(defaultValue = "90") int days,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' date must not be after 'to' date");
+        }
+        return ResponseEntity.ok(igTradeHistoryService.getTradeHistory(days, from, to));
     }
 
     @PostMapping("/kill-switch/activate")

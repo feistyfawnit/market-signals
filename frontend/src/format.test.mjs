@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fmt, pct, rsiBand, sortedTimeframes } from './format.ts'
+import { fmt, money, pct, rsiBand, sortedTimeframes } from './format.ts'
 
 test('RSI bands include the 30 and 70 boundaries', () => {
   assert.equal(rsiBand(30).label, 'Oversold')
@@ -20,4 +20,8 @@ test('missing values and zero are distinct', () => {
   assert.equal(pct(0), '0.00%')
   assert.equal(pct(1.42), '+1.42%')
   assert.equal(pct(null), '—')
+  assert.equal(money(0), '€0.00')
+  assert.equal(money(142.5), '+€142.50')
+  assert.equal(money(-45.2, '£'), '-£45.20')
+  assert.equal(money(null), '—')
 })

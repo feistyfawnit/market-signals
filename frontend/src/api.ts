@@ -72,6 +72,58 @@ export interface SignalGaps {
   bySymbol: Record<string, { trendSignalsFired: number; totalSuppressed: number; filters: Record<string, number> }>
 }
 
+export interface IgTradeHistorySummary {
+  totalTrades: number
+  wins: number
+  losses: number
+  breakeven: number
+  winRatePct: number
+  netPnl: number
+  avgPnl: number
+  bestTrade: number | null
+  worstTrade: number | null
+  currency: string
+}
+
+export interface IgInstrumentBreakdown {
+  instrumentName: string
+  epic: string | null
+  trades: number
+  wins: number
+  losses: number
+  winRatePct: number
+  netPnl: number
+  avgPnl: number
+  currency: string
+}
+
+export interface IgTransaction {
+  reference: string
+  instrumentName: string
+  epic: string | null
+  direction: 'LONG' | 'SHORT' | 'UNKNOWN'
+  openDateUtc: string | null
+  closeDateUtc: string | null
+  openLevel: number | null
+  closeLevel: number | null
+  size: number | null
+  profitAndLoss: number
+  currency: string
+  period: string | null
+  transactionType: string | null
+}
+
+export interface IgTradeHistory {
+  enabled: boolean
+  source: 'IG_LIVE' | 'DEMO' | 'DISABLED' | 'ERROR'
+  message: string | null
+  from: string
+  to: string
+  summary: IgTradeHistorySummary
+  byInstrument: IgInstrumentBreakdown[]
+  transactions: IgTransaction[]
+}
+
 export async function api<T>(path: string, method = 'GET', signal?: AbortSignal): Promise<T> {
   const timeout = AbortSignal.timeout(15_000)
   const response = await fetch(`/api${path}`, {
@@ -112,4 +164,8 @@ export async function loadPositions(signal: AbortSignal) {
     api<Pnl>('/positions/pnl-summary', 'GET', signal),
   ])
   return { ...rows, pnl }
+}
+
+export async function loadIgHistory(days: number, signal?: AbortSignal) {
+  return api<IgTradeHistory>(`/trading/ig-history?days=${days}`, 'GET', signal)
 }

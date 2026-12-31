@@ -140,6 +140,11 @@ pre {
 footer { border-top: 1px solid var(--line); color: var(--muted); padding: 1rem 0 2rem; font-size: .8rem; }
 footer span { float: right; }
 
+.ig-stack { display: grid; gap: .75rem; }
+.ig-filters { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.ig-note { padding: .85rem 1.1rem; font-size: .85rem; color: var(--muted); }
+.ig-row-selected { background: #153a34 !important; }
+
 @media (max-width: 800px) {
   .hero, .bench-grid { grid-template-columns: 1fr; }
   .hero { gap: 1.35rem; padding-top: 2rem; }

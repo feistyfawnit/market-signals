@@ -7,12 +7,18 @@ export function rsiBand(value: number) {
 }
 
 const decimal = new Intl.NumberFormat('en', { maximumFractionDigits: 4 })
+const fixed2 = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const dateTime = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
 })
 
 export const fmt = (value: number | null | undefined) => value == null ? '—' : decimal.format(value)
 export const pct = (value: number | null | undefined) => value == null ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`
+export const money = (value: number | null | undefined, currency = '€') => {
+  if (value == null) return '—'
+  const sign = value > 0 ? '+' : value < 0 ? '-' : ''
+  return `${sign}${currency}${fixed2.format(Math.abs(value))}`
+}
 export const utc = (value: string | Date | null | undefined) => value ? dateTime.format(new Date(value)) : '—'
 export const words = (value: string) => value.replaceAll('_', ' ')
 

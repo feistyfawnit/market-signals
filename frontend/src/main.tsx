@@ -1,7 +1,10 @@
-import { useState, type ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { api, loadControls, loadMarket, loadPositions, type RsiReading, type Signal, type SignalGaps } from './api'
-import { fmt, pct, rsiBand, sortedTimeframes, utc, words } from './format'
+import {
+  api, loadControls, loadIgHistory, loadMarket, loadPositions,
+  type IgTradeHistory, type RsiReading, type Signal, type SignalGaps,
+} from './api'
+import { fmt, money, pct, rsiBand, sortedTimeframes, utc, words } from './format'
 import { errorMessage, REFRESH_MS, useResource } from './useResource'
 import './styles.css'
 
@@ -109,7 +112,7 @@ function Operations({ data, disabled, command, refresh }: {
       </Chip>
     </div>
     <div className="operation">
-      <div><strong>Kill switch</strong><small>{data?.killSwitchActive ? 'New auto-trades halted' : 'Stops new auto-trades'}</small></div>
+      <div><strong>Kill switch</strong><small>{data?.killSwitchActive ? 'All automated trading halted' : 'Automated trading permitted'}</small></div>
       <button className={data?.killSwitchActive ? 'danger active' : 'danger'} disabled={!data || disabled}
         onClick={() => {
           if (data?.killSwitchActive && !window.confirm('Release the kill switch? Eligible auto-trading can resume.')) return
@@ -165,6 +168,163 @@ function PositionPanel({ data, labels }: { data: Positions; labels: Record<strin
       </div> : <Blank>No {view} positions to display.</Blank>}
     </div>
   </>
+}
+
+function IgHistoryPanel({ data }: { data: IgTradeHistory }) {
+  const [selectedInstrument, setSelectedInstrument] = useState<string>('ALL')
+  const validFilter = selectedInstrument === 'ALL'
+    || data.byInstrument.some(item => item.instrumentName === selectedInstrument)
+  const activeFilter = validFilter ? selectedInstrument : 'ALL'
+
+  if (!data.enabled || data.source === 'ERROR') {
+    return <div className="panel">
+      <div className="panel-heading">
+        <h3>{data.source === 'ERROR' ? 'IG history unavailable' : 'IG API disabled'}</h3>
+        <Chip tone={data.source === 'ERROR' ? 'high' : 'neutral'}>
+          {data.source === 'ERROR' ? 'Error' : 'Disabled'}
+        </Chip>
+      </div>
+      <p className="ig-note">{data.message ?? 'Enable IG credentials to pull closed deals from IG.'}</p>
+    </div>
+  }
+
+  const activeBreakdown = activeFilter === 'ALL'
+    ? null
+    : data.byInstrument.find(item => item.instrumentName === activeFilter) ?? null
+
+  const metrics = activeBreakdown
+    ? {
+        totalTrades: activeBreakdown.trades,
+        wins: activeBreakdown.wins,
+        losses: activeBreakdown.losses,
+        winRatePct: activeBreakdown.winRatePct,
+        netPnl: activeBreakdown.netPnl,
+        avgPnl: activeBreakdown.avgPnl,
+        currency: activeBreakdown.currency,
+      }
+    : data.summary
+
+  const rows = activeFilter === 'ALL'
+    ? data.transactions
+    : data.transactions.filter(tx => tx.instrumentName === activeFilter)
+
+  return <div className="ig-stack">
+    {data.message && <div className="panel"><p className="ig-note">{data.message}</p></div>}
+    <div className="metrics">
+      <div>
+        <small>{activeFilter === 'ALL' ? 'Closed IG trades' : `${activeFilter} trades`}</small>
+        <strong>{fmt(metrics.totalTrades)}</strong>
+        <small>{metrics.wins}W / {metrics.losses}L · {data.from} to {data.to}</small>
+      </div>
+      <div>
+        <small>Win rate</small>
+        <strong>{metrics.totalTrades ? `${metrics.winRatePct.toFixed(1)}%` : '—'}</strong>
+      </div>
+      <div>
+        <small>Net P&amp;L</small>
+        <strong className={metrics.netPnl < 0 ? 'down' : metrics.netPnl > 0 ? 'up' : ''}>
+          {money(metrics.netPnl, metrics.currency)}
+        </strong>
+      </div>
+      <div>
+        <small>Avg. P&amp;L / trade</small>
+        <strong className={metrics.avgPnl < 0 ? 'down' : metrics.avgPnl > 0 ? 'up' : ''}>
+          {metrics.totalTrades ? money(metrics.avgPnl, metrics.currency) : '—'}
+        </strong>
+      </div>
+    </div>
+
+    {data.byInstrument.length > 0 && <div className="panel">
+      <div className="panel-heading">
+        <h3>By instrument</h3>
+        <span className="muted-text">Click a row to filter trades</span>
+      </div>
+      <div className="table-scroll" tabIndex={0} role="region" aria-label="IG performance by instrument">
+        <table>
+          <thead><tr>
+            <th scope="col">Instrument</th>
+            <th scope="col" className="number">Trades</th>
+            <th scope="col" className="number">W / L</th>
+            <th scope="col" className="number">Win rate</th>
+            <th scope="col" className="number">Net P&amp;L</th>
+            <th scope="col" className="number">Avg. P&amp;L</th>
+            <th scope="col">Filter</th>
+          </tr></thead>
+          <tbody>{data.byInstrument.map(item => {
+            const selected = activeFilter === item.instrumentName
+            return <tr key={item.instrumentName} className={selected ? 'ig-row-selected' : ''}>
+              <th scope="row">{item.instrumentName}<small>{item.epic ?? 'IG market'}</small></th>
+              <td className="number">{fmt(item.trades)}</td>
+              <td className="number">{item.wins} / {item.losses}</td>
+              <td className="number">{item.winRatePct.toFixed(1)}%</td>
+              <td className={`number ${item.netPnl < 0 ? 'down' : item.netPnl > 0 ? 'up' : ''}`}>
+                {money(item.netPnl, item.currency)}
+              </td>
+              <td className={`number ${item.avgPnl < 0 ? 'down' : item.avgPnl > 0 ? 'up' : ''}`}>
+                {money(item.avgPnl, item.currency)}
+              </td>
+              <td>
+                <button aria-pressed={selected} onClick={() => setSelectedInstrument(selected ? 'ALL' : item.instrumentName)}>
+                  {selected ? 'Showing' : 'Filter'}
+                </button>
+              </td>
+            </tr>
+          })}</tbody>
+        </table>
+      </div>
+    </div>}
+
+    <div className="panel positions">
+      <div className="panel-heading position-bar">
+        <div className="ig-filters" role="group" aria-label="Filter IG trades by instrument">
+          <button aria-pressed={activeFilter === 'ALL'} onClick={() => setSelectedInstrument('ALL')}>
+            All ({data.transactions.length})
+          </button>
+          {data.byInstrument.map(item => <button
+            key={item.instrumentName}
+            aria-pressed={activeFilter === item.instrumentName}
+            onClick={() => setSelectedInstrument(item.instrumentName)}>
+            {item.instrumentName} ({item.trades})
+          </button>)}
+        </div>
+        <span className="muted-text">{rows.length} closed deals · UTC</span>
+      </div>
+      {rows.length ? <div className="table-scroll" tabIndex={0} role="region" aria-label="IG closed trades">
+        <table>
+          <thead><tr>
+            <th scope="col">Instrument</th>
+            <th scope="col">Direction</th>
+            <th scope="col">Opened</th>
+            <th scope="col">Closed</th>
+            <th scope="col" className="number">Open</th>
+            <th scope="col" className="number">Close</th>
+            <th scope="col" className="number">Size</th>
+            <th scope="col" className="number">P&amp;L</th>
+          </tr></thead>
+          <tbody>{rows.map((tx, idx) => <tr key={`${tx.reference || tx.closeDateUtc || idx}-${idx}`}>
+            <th scope="row">
+              {tx.instrumentName}
+              <small>{[tx.epic, tx.reference].filter(Boolean).join(' · ')}</small>
+            </th>
+            <td>
+              <Chip tone={tx.direction === 'LONG' ? 'low' : tx.direction === 'SHORT' ? 'high' : 'neutral'}>
+                {tx.direction === 'LONG' ? 'Long' : tx.direction === 'SHORT' ? 'Short' : 'Deal'}
+              </Chip>
+              {tx.period && <small>{tx.period}</small>}
+            </td>
+            <td>{utc(tx.openDateUtc)}</td>
+            <td>{utc(tx.closeDateUtc)}</td>
+            <td className="number">{fmt(tx.openLevel)}</td>
+            <td className="number">{fmt(tx.closeLevel)}</td>
+            <td className="number">{fmt(tx.size)}</td>
+            <td className={`number ${tx.profitAndLoss < 0 ? 'down' : tx.profitAndLoss > 0 ? 'up' : ''}`}>
+              {money(tx.profitAndLoss, tx.currency)}
+            </td>
+          </tr>)}</tbody>
+        </table>
+      </div> : <Blank>No closed IG trades in this date window.</Blank>}
+    </div>
+  </div>
 }
 
 function ResponseView({ value }: { value?: Feedback }) {
@@ -230,13 +390,16 @@ function TestBench() {
 }
 
 function App() {
+  const [igDays, setIgDays] = useState<number>(90)
+  const loadIgHistoryForDays = useCallback((signal: AbortSignal) => loadIgHistory(igDays, signal), [igDays])
   const market = useResource(loadMarket)
   const controls = useResource(loadControls)
   const positions = useResource(loadPositions)
+  const igHistory = useResource(loadIgHistoryForDays)
   const [pending, setPending] = useState(false)
   const [feedback, setFeedback] = useState<Feedback>()
-  const refreshing = market.loading || controls.loading || positions.loading
-  const degraded = Boolean(market.error || controls.error || positions.error)
+  const refreshing = market.loading || controls.loading || positions.loading || igHistory.loading
+  const degraded = Boolean(market.error || controls.error || positions.error || igHistory.error)
   const labels = Object.fromEntries(market.data?.instruments.map(item => [item.symbol, item.name]) ?? [])
 
   async function command(label: string, path: string, method = 'POST', refresh?: () => Promise<void>) {
@@ -262,7 +425,12 @@ function App() {
             <path d="M3 13h4l3-7 3 12 3-7h5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </span>LucidLynx <small>MARKET SIGNALS</small></a>
-        <nav aria-label="Dashboard sections"><a href="#monitor">Monitor</a><a href="#positions">Positions</a><a href="#bench">Test bench</a></nav>
+        <nav aria-label="Dashboard sections">
+          <a href="#monitor">Monitor</a>
+          <a href="#positions">Positions</a>
+          <a href="#ig-history">IG History</a>
+          <a href="#bench">Test bench</a>
+        </nav>
         <a className="docs-link" href="/swagger-ui.html">API docs ↗</a>
       </div>
     </header>
@@ -278,7 +446,7 @@ function App() {
             </Chip>
             <span className="muted-text">{market.updatedAt ? `Market updated ${utc(market.updatedAt)} UTC` : `Refreshes every ${REFRESH_MS / 1_000}s`}</span>
             <button disabled={refreshing || pending} onClick={() => {
-              void Promise.all([market.refresh(), controls.refresh(), positions.refresh()])
+              void Promise.all([market.refresh(), controls.refresh(), positions.refresh(), igHistory.refresh()])
             }}>↻ Refresh</button>
           </div>
           <ErrorNote error={controls.error} />
@@ -310,8 +478,25 @@ function App() {
         {positions.data ? <PositionPanel data={positions.data} labels={labels} />
           : <div className="panel"><Blank>{positions.loading ? 'Loading positions…' : 'Positions unavailable.'}</Blank></div>}
       </section>
+      <section id="ig-history">
+        <div className="section-heading">
+          <div><p className="eyebrow">03 / BROKER ACCOUNT</p><h2>IG trade history</h2></div>
+          <div className="row-actions">
+            {igHistory.data && <Chip tone={igHistory.data.source === 'IG_LIVE' ? 'low' : igHistory.data.source === 'DEMO' ? 'near-high' : igHistory.data.source === 'ERROR' ? 'high' : 'neutral'}>
+              {igHistory.data.source === 'IG_LIVE' ? 'IG live' : igHistory.data.source === 'DEMO' ? 'Demo data' : igHistory.data.source === 'ERROR' ? 'IG error' : 'IG disabled'}
+            </Chip>}
+            <div className="row-actions" role="group" aria-label="IG history lookback window">
+              {[30, 90, 180].map(days => <button key={days} aria-pressed={igDays === days} disabled={igHistory.loading}
+                onClick={() => setIgDays(days)}>{days}d</button>)}
+            </div>
+          </div>
+        </div>
+        <ErrorNote error={igHistory.error} />
+        {igHistory.data ? <IgHistoryPanel data={igHistory.data} />
+          : <div className="panel"><Blank>{igHistory.loading ? 'Loading IG trade history…' : 'IG trade history unavailable.'}</Blank></div>}
+      </section>
       <section id="bench">
-        <div className="section-heading"><div><p className="eyebrow">03 / VALIDATION</p><h2>PO test bench</h2></div></div>
+        <div className="section-heading"><div><p className="eyebrow">04 / VALIDATION</p><h2>PO test bench</h2></div></div>
         <TestBench />
       </section>
       <footer>LucidLynx Market Signals <span>Operator dashboard</span></footer>
