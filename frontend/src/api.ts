@@ -1,3 +1,12 @@
+export interface AuthStatus {
+  authenticated: boolean
+  mode: string
+  username: string | null
+  roles: string[]
+  loginUrl: string | null
+  logoutUrl: string | null
+}
+
 export interface Instrument {
   id: number
   symbol: string
@@ -112,4 +121,8 @@ export async function loadPositions(signal: AbortSignal) {
     api<Pnl>('/positions/pnl-summary', 'GET', signal),
   ])
   return { ...rows, pnl }
+}
+
+export function loadAuth(signal?: AbortSignal) {
+  return api<AuthStatus>('/auth/me', 'GET', signal)
 }

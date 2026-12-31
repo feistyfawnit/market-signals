@@ -151,3 +151,10 @@ footer span { float: right; }
   .brand small { display: none; }
   .metrics { grid-template-columns: 1fr 1fr; }
 }
+
+.topbar-actions { display: flex; align-items: center; gap: .65rem; }
+.topbar-actions form { margin: 0; }
+.auth-user { font: 600 .8rem var(--mono); color: var(--accent); padding: .22rem .55rem; border: 1px solid #2b5c51; border-radius: 999px; background: #132d2b; }
+.auth-link { display: inline-flex; align-items: center; border: 1px solid #478876; border-radius: .45rem; background: #153a34; color: var(--accent); padding: .42rem .75rem; font-size: .8rem; font-weight: 650; text-decoration: none; white-space: nowrap; }
+.auth-link:hover { background: #1d4e46; }
+.signin-panel { margin-top: 3rem; padding: 2rem; max-width: 34rem; display: flex; flex-direction: column; align-items: flex-start; gap: .9rem; }

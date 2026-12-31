@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { api, loadControls, loadMarket, loadPositions, type RsiReading, type Signal, type SignalGaps } from './api'
+import { api, loadAuth, loadControls, loadMarket, loadPositions, type AuthStatus, type RsiReading, type Signal, type SignalGaps } from './api'
 import { fmt, pct, rsiBand, sortedTimeframes, utc, words } from './format'
 import { errorMessage, REFRESH_MS, useResource } from './useResource'
 import './styles.css'
@@ -229,7 +229,26 @@ function TestBench() {
   </div>
 }
 
-function App() {
+function Topbar({ auth }: { auth?: AuthStatus }) {
+  return <header className="topbar">
+    <div className="shell topbar-inner">
+      <a className="brand" href="#top"><span className="mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+          <path d="M3 13h4l3-7 3 12 3-7h5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </span>LucidLynx <small>MARKET SIGNALS</small></a>
+      <nav aria-label="Dashboard sections"><a href="#monitor">Monitor</a><a href="#positions">Positions</a><a href="#bench">Test bench</a></nav>
+      <div className="topbar-actions">
+        {auth?.authenticated && auth.username && <span className="auth-user" title={auth.roles.join(', ') || auth.mode}>{auth.username}</span>}
+        {auth?.authenticated && auth.logoutUrl && <form method="post" action={auth.logoutUrl}><button type="submit">Sign out</button></form>}
+        {auth && !auth.authenticated && auth.loginUrl && <a className="auth-link" href={auth.loginUrl}>Sign in</a>}
+        <a className="docs-link" href="/swagger-ui.html">API docs ↗</a>
+      </div>
+    </div>
+  </header>
+}
+
+function Dashboard({ auth }: { auth?: AuthStatus }) {
   const market = useResource(loadMarket)
   const controls = useResource(loadControls)
   const positions = useResource(loadPositions)
@@ -255,17 +274,7 @@ function App() {
   }
 
   return <>
-    <header className="topbar">
-      <div className="shell topbar-inner">
-        <a className="brand" href="#top"><span className="mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-            <path d="M3 13h4l3-7 3 12 3-7h5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </span>LucidLynx <small>MARKET SIGNALS</small></a>
-        <nav aria-label="Dashboard sections"><a href="#monitor">Monitor</a><a href="#positions">Positions</a><a href="#bench">Test bench</a></nav>
-        <a className="docs-link" href="/swagger-ui.html">API docs ↗</a>
-      </div>
-    </header>
+    <Topbar auth={auth} />
     <main id="top" className="shell">
       <div className="hero">
         <div className="intro">
@@ -317,6 +326,43 @@ function App() {
       <footer>LucidLynx Market Signals <span>Operator dashboard</span></footer>
     </main>
   </>
+}
+
+function App() {
+  const [auth, setAuth] = useState<AuthStatus>()
+  const [ready, setReady] = useState(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    loadAuth(controller.signal)
+      .then(status => { if (!controller.signal.aborted) setAuth(status) })
+      .catch(() => {})
+      .finally(() => { if (!controller.signal.aborted) setReady(true) })
+    return () => controller.abort()
+  }, [])
+
+  if (!ready) {
+    return <>
+      <Topbar />
+      <main id="top" className="shell"><div className="panel signin-panel"><Blank>Checking session…</Blank></div></main>
+    </>
+  }
+
+  if (auth && !auth.authenticated && auth.loginUrl) {
+    return <>
+      <Topbar auth={auth} />
+      <main id="top" className="shell">
+        <div className="panel signin-panel">
+          <p className="eyebrow">AUTHENTICATION / OIDC</p>
+          <h1>Sign in required</h1>
+          <p className="muted-text">Sign in with your identity provider to view live market signals and trading controls.</p>
+          <a className="auth-link" href={auth.loginUrl}>Sign in</a>
+        </div>
+      </main>
+    </>
+  }
+
+  return <Dashboard auth={auth} />
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

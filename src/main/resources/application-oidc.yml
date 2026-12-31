@@ -1,0 +1,19 @@
+app:
+  security:
+    mode: oidc
+
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OIDC_ISSUER_URI:http://localhost:8180/realms/market-signals}
+      client:
+        registration:
+          oidc:
+            client-id: ${OIDC_CLIENT_ID:market-signals-app}
+            client-secret: ${OIDC_CLIENT_SECRET:market-signals-local-secret}
+            scope: ${OIDC_SCOPE:openid,profile,email}
+        provider:
+          oidc:
+            issuer-uri: ${OIDC_ISSUER_URI:http://localhost:8180/realms/market-signals}

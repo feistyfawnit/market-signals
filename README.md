@@ -79,7 +79,31 @@ docker-compose logs -f app
 docker-compose down
 ```
 
-Open `http://localhost:8080/` and sign in with `APP_SECURITY_USER` and `APP_SECURITY_PASSWORD`. The dashboard is served by Spring Boot; Node is only used at build time.
+Open `http://localhost:8080/` and sign in via OIDC (`app.security.mode=oidc` by default). The dashboard is served by Spring Boot; Node is only used at build time.
+
+### Authentication (OIDC / JWT)
+
+Production defaults to OAuth2 / OIDC login (Authorization Code + PKCE) for the dashboard and RS256 JWT validation for `/api/**` (`GET` requires `ADMIN` or `VIEWER`; writes require `ADMIN`). Roles are read from `roles`, `groups`, or Keycloak's `realm_access.roles`.
+
+**Local OIDC with Keycloak ($0, pre-seeded realm):**
+
+```bash
+docker compose --profile oidc up -d keycloak
+mvn spring-boot:run -Dspring-boot.run.profiles=oidc
+```
+
+Open `http://localhost:8080/`, click **Sign in**, and log in as `demo` / `demo` (`ADMIN`) or `viewer` / `viewer` (`VIEWER`). Realm config lives in `docker/keycloak/market-signals-realm.json`.
+
+**Auth0 or Okta free tier:** point the same env vars at your tenant (with callback URL `http://<host>:8080/login/oauth2/code/oidc`):
+
+```bash
+APP_SECURITY_MODE=oidc
+OIDC_ISSUER_URI=https://<your-tenant>.auth0.com/          # or https://<your-org>.okta.com/oauth2/default
+OIDC_CLIENT_ID=<client-id>
+OIDC_CLIENT_SECRET=<client-secret>
+```
+
+For Auth0/Okta, add a Post-Login Action / custom claim that puts `ADMIN` or `VIEWER` into the `roles` or `groups` claim. To use HTTP Basic Auth (BCrypt) instead, set `APP_SECURITY_MODE=basic` with `APP_SECURITY_USER` and `APP_SECURITY_PASSWORD`.
 
 ### Local dashboard demo (no Docker or PostgreSQL)
 

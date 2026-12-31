@@ -28,6 +28,7 @@ server:
 
 app:
   security:
+    mode: ${APP_SECURITY_MODE:oidc}
     user: ${APP_SECURITY_USER:admin}
     password: ${APP_SECURITY_PASSWORD:changeme}
 

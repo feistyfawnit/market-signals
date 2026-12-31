@@ -49,8 +49,14 @@ services:
       CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}
       TRADING_AUTO_EXECUTION_ENABLED: ${TRADING_AUTO_EXECUTION_ENABLED:-false}
       TRADING_CONFIRMATION_ENABLED: ${TRADING_CONFIRMATION_ENABLED:-false}
+      APP_SECURITY_MODE: ${APP_SECURITY_MODE:-oidc}
       APP_SECURITY_USER: ${APP_SECURITY_USER:-admin}
       APP_SECURITY_PASSWORD: ${APP_SECURITY_PASSWORD:-changeme}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: ${OIDC_ISSUER_URI:-http://localhost:8180/realms/market-signals}
+      SPRING_SECURITY_OAUTH2_CLIENT_PROVIDER_OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-http://localhost:8180/realms/market-signals}
+      SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-market-signals-app}
+      SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-market-signals-local-secret}
+      SPRING_SECURITY_OAUTH2_CLIENT_REGISTRATION_OIDC_SCOPE: ${OIDC_SCOPE:-openid,profile,email}
     ports:
       - "8080:8080"
     volumes:
@@ -65,6 +71,22 @@ services:
       resources:
         limits:
           memory: 450M
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.1
+    container_name: market-signals-keycloak
+    profiles: ["oidc"]
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    ports:
+      - "8180:8080"
+    volumes:
+      - ./docker/keycloak/market-signals-realm.json:/opt/keycloak/data/import/market-signals-realm.json:ro
+    restart: unless-stopped
 
 volumes:
   postgres_data:
