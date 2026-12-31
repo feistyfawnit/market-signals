@@ -182,6 +182,19 @@ public class TrendDetectionService {
         NEUTRAL
     }
 
+    public record TrendSnapshot(TrendState state, String timeframe, int emaPeriod, BigDecimal ema,
+                                int adxPeriod, BigDecimal adx, Double adxThreshold) {}
+
+    public TrendSnapshot getTrendSnapshot(String symbol) {
+        List<BigDecimal> history = priceHistoryService.getPriceHistory(
+                priceHistoryService.buildKey(symbol, emaTrendTimeframe));
+        BigDecimal ema = emaCalculator.calculate(history, emaPeriod);
+        BigDecimal adx = history.isEmpty() ? null
+                : adxCalculator.computeAdx(symbol, emaTrendTimeframe, adxPeriod).orElse(null);
+        return new TrendSnapshot(getTrendState(symbol, priceVsEma(symbol, history, ema)), emaTrendTimeframe,
+                emaPeriod, ema, adxPeriod, adx, adxFilterEnabled && adxThreshold > 0 ? adxThreshold : null);
+    }
+
     /**
      * Record a full OVERBOUGHT or OVERSOLD signal, updating consecutive counters.
      */
@@ -224,8 +237,10 @@ public class TrendDetectionService {
      * FALLBACK 2: Consecutive signal count if both EMA and momentum unavailable.
      */
     public TrendState getTrendState(String symbol) {
-        // PRIMARY: EMA 20 on the configured trend timeframe
-        Boolean aboveEma = getPriceVsEma(symbol);
+        return getTrendState(symbol, getPriceVsEma(symbol));
+    }
+
+    private TrendState getTrendState(String symbol, Boolean aboveEma) {
         if (aboveEma != null) {
             return aboveEma ? TrendState.STRONG_UPTREND : TrendState.STRONG_DOWNTREND;
         }
@@ -265,8 +280,11 @@ public class TrendDetectionService {
         String key = priceHistoryService.buildKey(symbol, emaTrendTimeframe);
         List<BigDecimal> history = priceHistoryService.getPriceHistory(key);
         if (history == null || history.size() < emaPeriod) return null;
-        BigDecimal ema = emaCalculator.calculate(history, emaPeriod);
-        if (ema == null) return null;
+        return priceVsEma(symbol, history, emaCalculator.calculate(history, emaPeriod));
+    }
+
+    private Boolean priceVsEma(String symbol, List<BigDecimal> history, BigDecimal ema) {
+        if (ema == null || ema.signum() == 0) return null;
         BigDecimal currentPrice = history.get(history.size() - 1);
         double pctFromEma = currentPrice.subtract(ema)
                 .divide(ema, 8, RoundingMode.HALF_UP).doubleValue() * 100;

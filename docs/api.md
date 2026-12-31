@@ -43,6 +43,7 @@ Base URL: `http://localhost:8080`
 | `GET` | `/api/signals/symbol/{symbol}` | Signals for a specific instrument |
 | `GET` | `/api/signals/recent?hours=24` | Signals from last N hours |
 | `GET` | `/api/signals/rsi-snapshot` | Live RSI values for all enabled instruments (from in-memory history) |
+| `GET` | `/api/signals/rsi-snapshot?includeTrend=true` | Also return each instrument's latest candle timestamp and its current trend state, EMA and ADX on the configured trend timeframe. Values without enough history are `null`. |
 | `GET` | `/api/signals/retrospective/{symbol}?at=ISO8601` | Historical RSI analysis — would a signal have fired at this time? (IG instruments only) |
 
 ### Daily Price History — `/api/signals/daily-prices`
@@ -78,6 +79,7 @@ Tracks outcomes of actionable signals (OVERSOLD, OVERBOUGHT, TREND_BUY_DIP, TREN
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/positions/pnl-summary` | Win rate, avg P&L, expectancy by signal type (JSON) |
+| `GET` | `/api/positions/recent` | `open` and `closed` lists, newest first by entry and exit time respectively. Closed rows are capped at 50. Includes entry/exit, direction, stop/target, P&L, and whether an IG deal is linked. |
 | `GET` | `/api/positions/pnl-report` | Human-readable markdown report — includes Trend-Suppressions table (last 7d) and Suppressed-Signal Retrospective with hindsight verdicts (last 14d) |
 | `GET` | `/api/positions/pnl-report/csv` | Same data as CSV |
 | `GET` | `/api/positions/signal-gaps` | Reports signals that fired but didn't open positions (e.g. cooldown/quiet-hours) |

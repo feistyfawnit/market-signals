@@ -1,0 +1,322 @@
+import { useState, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { api, loadControls, loadMarket, loadPositions, type RsiReading, type Signal, type SignalGaps } from './api'
+import { fmt, pct, rsiBand, sortedTimeframes, utc, words } from './format'
+import { errorMessage, REFRESH_MS, useResource } from './useResource'
+import './styles.css'
+
+type Market = Awaited<ReturnType<typeof loadMarket>>
+type Controls = Awaited<ReturnType<typeof loadControls>>
+type Positions = Awaited<ReturnType<typeof loadPositions>>
+type Feedback = { label: string; body?: unknown; error?: string }
+type Command = (label: string, path: string, method?: string, refresh?: () => Promise<void>) => void
+
+function Chip({ children, tone = 'neutral' }: { children: ReactNode; tone?: string }) {
+  return <span className={`chip ${tone}`}>{children}</span>
+}
+
+function Blank({ children }: { children: ReactNode }) {
+  return <p className="blank">{children}</p>
+}
+
+function ErrorNote({ error }: { error?: string }) {
+  return error ? <p className="error" role="alert">{error}</p> : null
+}
+
+function RsiCell({ reading }: { reading?: RsiReading }) {
+  if (reading?.rsi == null) {
+    return reading?.status === 'INSUFFICIENT_HISTORY'
+      ? <span className="muted-text" title={`${reading.historySize}/${reading.required} candles`}>Warmup</span>
+      : <span className="muted-text" title={reading ? 'No candle data' : 'Not available'}>—</span>
+  }
+  const band = rsiBand(reading.rsi)
+  return <span title={band.label}><Chip tone={band.tone}>{reading.rsi.toFixed(2)}</Chip></span>
+}
+
+function MarketPanel({ data, disabled, command, refresh }: {
+  data: Market; disabled: boolean; command: Command; refresh: () => Promise<void>
+}) {
+  if (!data.instruments.length) return <Blank>No instruments configured.</Blank>
+  const timeframes = sortedTimeframes(data.instruments.map(item => item.timeframes))
+
+  return <div className="table-scroll" tabIndex={0} role="region" aria-label="Instrument monitor">
+    <table>
+      <thead><tr>
+        <th scope="col">Instrument</th><th scope="col">Status / last candle</th>
+        {timeframes.map(tf => <th scope="col" className="number" key={tf}>RSI {tf}</th>)}
+        <th scope="col">Trend</th><th scope="col" className="number">EMA</th>
+        <th scope="col" className="number">ADX</th><th scope="col">Actions</th>
+      </tr></thead>
+      <tbody>{data.instruments.map(instrument => {
+        const { id, symbol, name, enabled, source } = instrument
+        const snapshot = enabled ? data.snapshots[symbol] : undefined
+        const trend = snapshot?.trend
+        const muted = data.muted.includes(symbol)
+        const hasRsi = Object.values(snapshot?.rsi ?? {}).some(item => item.rsi != null)
+        const warming = Object.values(snapshot?.rsi ?? {}).some(item => item.status === 'INSUFFICIENT_HISTORY')
+        const direction = trend?.state === 'STRONG_UPTREND' ? 'Uptrend'
+          : trend?.state === 'STRONG_DOWNTREND' ? 'Downtrend' : 'Neutral'
+        return <tr key={id}>
+          <th scope="row">{name}<small>{symbol} · {source}</small></th>
+          <td>
+            <Chip tone={hasRsi ? 'low' : warming ? 'near-high' : 'neutral'}>
+              {!enabled ? 'Disabled' : hasRsi ? 'Data available' : warming ? 'Warming up' : 'No data'}
+            </Chip>
+            {snapshot?.lastCandleAt && <small>{utc(snapshot.lastCandleAt)} UTC</small>}
+          </td>
+          {timeframes.map(tf => <td className="number" key={tf}><RsiCell reading={snapshot?.rsi[tf]} /></td>)}
+          <td>
+            {trend && (hasRsi || trend.ema != null || trend.state !== 'NEUTRAL')
+              ? <Chip tone={direction === 'Uptrend' ? 'low' : direction === 'Downtrend' ? 'high' : 'neutral'}>{direction}</Chip>
+              : '—'}
+            {enabled && <small>{instrument.autoExecuteEnabled ? 'Auto-execute configured'
+              : instrument.trendBuyDipEnabled && !instrument.trendBuyDipNotify ? 'Dip alerts silent'
+                : !instrument.rsiSignalsEnabled ? 'RSI alerts off' : ''}</small>}
+          </td>
+          <td className="number">
+            {fmt(trend?.ema)}{trend && <small>{trend.emaPeriod} · {trend.timeframe}</small>}
+          </td>
+          <td className="number">
+            <span className={trend?.adx != null && trend.adxThreshold != null && trend.adx < trend.adxThreshold ? 'down' : ''}>
+              {fmt(trend?.adx)}
+            </span>
+            {trend && <small>{trend.adxPeriod} · {trend.timeframe}</small>}
+          </td>
+          <td><div className="row-actions">
+            <button disabled={disabled} aria-label={`${enabled ? 'Disable' : 'Enable'} ${name}`} onClick={() => {
+              if (!enabled && source === 'IG' && !window.confirm(`Enable ${name}? This uses the IG data allowance.`)) return
+              command(`${enabled ? 'Disable' : 'Enable'} ${name}`, `/instruments/${id}/toggle`, 'PATCH', refresh)
+            }}>{enabled ? 'Disable' : 'Enable'}</button>
+            <button disabled={disabled} aria-label={`${muted ? 'Unmute' : 'Mute'} ${name}`} aria-pressed={muted}
+              onClick={() => command(`${muted ? 'Unmute' : 'Mute'} ${name}`,
+                `/signals/${muted ? 'unmute' : 'mute'}/${encodeURIComponent(symbol)}`, 'POST', refresh)}>
+              {muted ? 'Unmute' : 'Mute'}
+            </button>
+          </div>{muted && <small>Alerts muted</small>}</td>
+        </tr>
+      })}</tbody>
+    </table>
+  </div>
+}
+
+function Operations({ data, disabled, command, refresh }: {
+  data?: Controls; disabled: boolean; command: Command; refresh: () => Promise<void>
+}) {
+  return <aside className="panel operations" aria-labelledby="operations-heading">
+    <div className="panel-heading"><h2 id="operations-heading">Trading controls</h2>
+      <Chip tone={data?.autoExecutionEnabled ? 'near-high' : 'neutral'}>
+        {data ? `Auto-execution ${data.autoExecutionEnabled ? 'on' : 'off'}` : 'Status unavailable'}
+      </Chip>
+    </div>
+    <div className="operation">
+      <div><strong>Kill switch</strong><small>{data?.killSwitchActive ? 'New auto-trades halted' : 'Stops new auto-trades'}</small></div>
+      <button className={data?.killSwitchActive ? 'danger active' : 'danger'} disabled={!data || disabled}
+        onClick={() => {
+          if (data?.killSwitchActive && !window.confirm('Release the kill switch? Eligible auto-trading can resume.')) return
+          command(data?.killSwitchActive ? 'Release kill switch' : 'Activate kill switch',
+            `/trading/kill-switch/${data?.killSwitchActive ? 'deactivate' : 'activate'}`, 'POST', refresh)
+        }}>{data?.killSwitchActive ? 'Release halt' : 'Halt trading'}</button>
+    </div>
+    <div className="operation">
+      <div><strong>No-trade mode</strong><small>Suppresses PARTIAL and WATCH only</small></div>
+      <button aria-pressed={data?.noTradeMode} disabled={!data || disabled}
+        onClick={() => command('Set no-trade mode', `/signals/no-trade-mode/${data?.noTradeMode ? 'off' : 'on'}`, 'POST', refresh)}>
+        {data?.noTradeMode ? 'On · Turn off' : 'Off · Turn on'}
+      </button>
+    </div>
+  </aside>
+}
+
+function PositionPanel({ data, labels }: { data: Positions; labels: Record<string, string> }) {
+  const [view, setView] = useState<'open' | 'closed'>('open')
+  const rows = data[view]
+  return <>
+    <div className="metrics">
+      <div><small>Open positions</small><strong>{fmt(data.pnl.openPositions)}</strong></div>
+      <div><small>Closed positions</small><strong>{fmt(data.pnl.closedPositions)}</strong></div>
+      <div><small>Win rate</small><strong>{data.pnl.overall ? `${data.pnl.overall.winRatePct}%` : '—'}</strong></div>
+      <div><small>Avg. closed P&L</small>
+        <strong className={data.pnl.overall && data.pnl.overall.avgPnlPct < 0 ? 'down' : 'up'}>{pct(data.pnl.overall?.avgPnlPct)}</strong>
+      </div>
+    </div>
+    <div className="panel positions">
+      <div className="panel-heading position-bar">
+        <div className="row-actions" role="group" aria-label="Position state">
+          <button aria-pressed={view === 'open'} onClick={() => setView('open')}>Open</button>
+          <button aria-pressed={view === 'closed'} onClick={() => setView('closed')}>Closed</button>
+        </div>
+        <span className="muted-text">{view === 'closed' ? 'Latest 50 closed' : 'All open positions'} · UTC</span>
+      </div>
+      {rows.length ? <div className="table-scroll" tabIndex={0} role="region" aria-label={`${view} positions`}>
+        <table><thead><tr>
+          <th scope="col">Instrument / signal</th><th scope="col">Direction</th><th scope="col">Opened</th>
+          <th scope="col" className="number">Entry</th>
+          {view === 'open' ? <><th scope="col" className="number">Stop</th><th scope="col" className="number">Target</th></>
+            : <><th scope="col">Closed</th><th scope="col" className="number">Exit</th><th scope="col" className="number">P&L</th></>}
+        </tr></thead><tbody>{rows.map(row => <tr key={row.id}>
+          <th scope="row">{labels[row.symbol] ?? row.symbol}<small>{words(row.signalType)}</small></th>
+          <td><Chip tone={row.isLong ? 'low' : 'high'}>{row.isLong ? 'Long' : 'Short'}</Chip>
+            <small>{row.igLinked ? 'IG linked' : 'No IG link'}</small></td>
+          <td>{utc(row.entryTime)}</td><td className="number">{fmt(row.entryPrice)}</td>
+          {view === 'open' ? <><td className="number">{fmt(row.slPrice)}</td><td className="number">{fmt(row.tpPrice)}</td></>
+            : <><td>{utc(row.exitTime)}</td><td className="number">{fmt(row.exitPrice)}</td>
+              <td className={`number ${row.pnlPct == null ? '' : row.pnlPct < 0 ? 'down' : 'up'}`}>{pct(row.pnlPct)}</td></>}
+        </tr>)}</tbody></table>
+      </div> : <Blank>No {view} positions to display.</Blank>}
+    </div>
+  </>
+}
+
+function ResponseView({ value }: { value?: Feedback }) {
+  if (!value) return <Blank>Run a check to see the API response.</Blank>
+  return <div className="feedback" role="status">
+    <strong>{value.label}</strong>
+    {value.error ? <p className="error">{value.error}</p>
+      : value.body === undefined ? <p className="muted-text">Request in progress…</p>
+        : <pre>{JSON.stringify(value.body, null, 2)}</pre>}
+  </div>
+}
+
+function TestBench() {
+  const [pending, setPending] = useState(false)
+  const [feedback, setFeedback] = useState<Feedback>()
+  const [signals, setSignals] = useState<Signal[]>()
+  const [gaps, setGaps] = useState<SignalGaps>()
+
+  async function run<T>(label: string, path: string, method: string, onResult?: (result: T) => void) {
+    setPending(true)
+    setFeedback({ label })
+    try {
+      const body = await api<T>(path, method)
+      onResult?.(body)
+      setFeedback({ label, body })
+    } catch (error) {
+      setFeedback({ label, error: errorMessage(error) })
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <div className="bench-grid">
+    <div className="panel">
+      <div className="panel-heading"><h3>Checks</h3><Chip>On demand</Chip></div>
+      <div className="bench-actions">
+        <button disabled={pending} onClick={() => void run('Telegram notification', '/trading/test-telegram', 'POST')}>Test Telegram</button>
+        <button disabled={pending} onClick={() => void run('Confirmation keyboard', '/trading/test-confirm', 'POST')}>Test confirmation keyboard</button>
+        <button disabled={pending} onClick={() => void run('Recent signals · 24h', '/signals/recent?hours=24', 'GET',
+          (result: Signal[]) => setSignals([...result].sort((a, b) => b.createdAt.localeCompare(a.createdAt))))}>Load recent signals</button>
+        <button disabled={pending} onClick={() => void run('Filter / suppression counts', '/positions/signal-gaps', 'GET', setGaps)}>Load suppression counts</button>
+      </div>
+      <p className="hint">Telegram checks do not place IG orders.</p>
+      {signals && <div className="bench-list">
+        <h4>Recent signals · {signals.length} in 24h</h4>
+        {signals.length ? <ul>{signals.slice(0, 10).map(signal => <li key={signal.id}>
+          <strong>{signal.instrumentName || signal.symbol}</strong>
+          <small>{words(signal.signalType)} · {fmt(signal.currentPrice)} · {signal.createdAt.replace('T', ' ').slice(0, 16)} server time</small>
+        </li>)}</ul> : <p className="muted-text">No signals in the last 24 hours.</p>}
+      </div>}
+      {gaps && <div className="bench-list">
+        <h4>Suppressions · {gaps.periodDays} days</h4>
+        {Object.keys(gaps.bySymbol).length ? <ul>{Object.entries(gaps.bySymbol).map(([symbol, counts]) => <li key={symbol}>
+          <strong>{symbol} · {fmt(counts.totalSuppressed)} suppressed</strong>
+          <small>{Object.entries(counts.filters).map(([filter, count]) => `${words(filter)}: ${fmt(count)}`).join(' · ') || 'No filter counts'}</small>
+        </li>)}</ul> : <p className="muted-text">No suppression data in this window.</p>}
+      </div>}
+    </div>
+    <div className="panel"><div className="panel-heading"><h3>API response</h3><Chip>JSON</Chip></div>
+      <ResponseView value={feedback} />
+    </div>
+  </div>
+}
+
+function App() {
+  const market = useResource(loadMarket)
+  const controls = useResource(loadControls)
+  const positions = useResource(loadPositions)
+  const [pending, setPending] = useState(false)
+  const [feedback, setFeedback] = useState<Feedback>()
+  const refreshing = market.loading || controls.loading || positions.loading
+  const degraded = Boolean(market.error || controls.error || positions.error)
+  const labels = Object.fromEntries(market.data?.instruments.map(item => [item.symbol, item.name]) ?? [])
+
+  async function command(label: string, path: string, method = 'POST', refresh?: () => Promise<void>) {
+    setPending(true)
+    setFeedback({ label })
+    try {
+      const body = await api<unknown>(path, method)
+      setFeedback({ label, body })
+      await refresh?.()
+    } catch (error) {
+      setFeedback({ label, error: errorMessage(error) })
+      await refresh?.()
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <>
+    <header className="topbar">
+      <div className="shell topbar-inner">
+        <a className="brand" href="#top"><span className="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+            <path d="M3 13h4l3-7 3 12 3-7h5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>LucidLynx <small>MARKET SIGNALS</small></a>
+        <nav aria-label="Dashboard sections"><a href="#monitor">Monitor</a><a href="#positions">Positions</a><a href="#bench">Test bench</a></nav>
+        <a className="docs-link" href="/swagger-ui.html">API docs ↗</a>
+      </div>
+    </header>
+    <main id="top" className="shell">
+      <div className="hero">
+        <div className="intro">
+          <p className="eyebrow">OPERATIONS / OVERVIEW</p>
+          <h1>Market dashboard</h1>
+          <p>Watch signals, track positions, and check trading controls in one place.</p>
+          <div className="sync">
+            <Chip tone={degraded ? 'high' : refreshing ? 'neutral' : 'low'}>
+              <span className="dot" />{degraded ? 'Partial data' : refreshing ? 'Refreshing' : 'API connected'}
+            </Chip>
+            <span className="muted-text">{market.updatedAt ? `Market updated ${utc(market.updatedAt)} UTC` : `Refreshes every ${REFRESH_MS / 1_000}s`}</span>
+            <button disabled={refreshing || pending} onClick={() => {
+              void Promise.all([market.refresh(), controls.refresh(), positions.refresh()])
+            }}>↻ Refresh</button>
+          </div>
+          <ErrorNote error={controls.error} />
+        </div>
+        <Operations data={controls.data} disabled={pending || controls.loading || Boolean(controls.error)}
+          command={command} refresh={controls.refresh} />
+      </div>
+      {feedback && <details className={`panel action-result${feedback.error ? ' failed' : ''}`} open={Boolean(feedback.error)}>
+        <summary aria-live="polite">{feedback.label}: {feedback.error ? 'failed' : feedback.body === undefined ? 'requesting…' : 'API response received'}</summary>
+        <ResponseView value={feedback} />
+      </details>}
+
+      <section id="monitor">
+        <div className="section-heading"><div><p className="eyebrow">01 / MARKET DATA</p><h2>RSI &amp; trend monitor</h2></div>
+          <div className="legend"><Chip tone="low">≤30 oversold</Chip><Chip tone="high">≥70 overbought</Chip></div>
+        </div>
+        <ErrorNote error={market.error} />
+        <div className="panel">
+          {market.data ? <MarketPanel data={market.data} disabled={pending || market.loading || Boolean(market.error)}
+            command={command} refresh={market.refresh} />
+            : <Blank>{market.loading ? 'Loading instruments…' : 'Market data unavailable.'}</Blank>}
+        </div>
+      </section>
+      <section id="positions">
+        <div className="section-heading"><div><p className="eyebrow">02 / PERFORMANCE</p><h2>Positions &amp; P&amp;L</h2></div>
+          <a href="/api/positions/pnl-report/csv">Download P&amp;L CSV</a>
+        </div>
+        <ErrorNote error={positions.error} />
+        {positions.data ? <PositionPanel data={positions.data} labels={labels} />
+          : <div className="panel"><Blank>{positions.loading ? 'Loading positions…' : 'Positions unavailable.'}</Blank></div>}
+      </section>
+      <section id="bench">
+        <div className="section-heading"><div><p className="eyebrow">03 / VALIDATION</p><h2>PO test bench</h2></div></div>
+        <TestBench />
+      </section>
+      <footer>LucidLynx Market Signals <span>Operator dashboard</span></footer>
+    </main>
+  </>
+}
+
+createRoot(document.getElementById('root')!).render(<App />)

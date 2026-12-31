@@ -12,6 +12,7 @@ import com.trading.rsi.service.MarketDataService;
 import com.trading.rsi.service.NotificationService;
 import com.trading.rsi.service.PriceHistoryService;
 import com.trading.rsi.service.RsiCalculator;
+import com.trading.rsi.service.TrendDetectionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
@@ -42,6 +43,7 @@ public class SignalController {
     private final NotificationService notificationService;
     private final DailyPriceSummaryRepository dailyPriceSummaryRepository;
     private final DailyPriceRollupService dailyPriceRollupService;
+    private final TrendDetectionService trendDetectionService;
 
     @GetMapping
     public List<SignalLog> getAllSignals() {
@@ -65,7 +67,7 @@ public class SignalController {
      * Useful for seeing current RSI values without waiting for a signal to fire.
      */
     @GetMapping("/rsi-snapshot")
-    public Map<String, Object> getRsiSnapshot() {
+    public Map<String, Object> getRsiSnapshot(@RequestParam(defaultValue = "false") boolean includeTrend) {
         List<Instrument> instruments = instrumentRepository.findByEnabledTrue();
         Map<String, Object> result = new LinkedHashMap<>();
 
@@ -77,11 +79,19 @@ public class SignalController {
             List<String> timeframes = Arrays.asList(instrument.getTimeframes().split(","));
             Map<String, Object> rsiData = new LinkedHashMap<>();
             BigDecimal latestPrice = null;
+            Instant lastCandleAt = null;
 
             for (String tf : timeframes) {
                 String trimmedTf = tf.trim();
                 String key = priceHistoryService.buildKey(instrument.getSymbol(), trimmedTf);
                 List<BigDecimal> history = priceHistoryService.getPriceHistory(key);
+                if (includeTrend) {
+                    Candle candle = priceHistoryService.getLatestCandle(key);
+                    Instant timestamp = candle == null ? null : candle.getTimestamp();
+                    if (timestamp != null && (lastCandleAt == null || timestamp.isAfter(lastCandleAt))) {
+                        lastCandleAt = timestamp;
+                    }
+                }
 
                 if (history.isEmpty()) {
                     rsiData.put(trimmedTf, Map.of("status", "NO_DATA"));
@@ -116,6 +126,10 @@ public class SignalController {
 
             instrumentData.put("latestPrice", latestPrice);
             instrumentData.put("rsi", rsiData);
+            if (includeTrend) {
+                instrumentData.put("trend", trendDetectionService.getTrendSnapshot(instrument.getSymbol()));
+                instrumentData.put("lastCandleAt", lastCandleAt);
+            }
             result.put(instrument.getSymbol(), instrumentData);
         }
 

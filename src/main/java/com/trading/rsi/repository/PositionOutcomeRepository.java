@@ -18,6 +18,8 @@ public interface PositionOutcomeRepository extends JpaRepository<PositionOutcome
 
     List<PositionOutcome> findByExitTimeIsNotNull();
 
+    List<PositionOutcome> findTop50ByExitTimeIsNotNullOrderByExitTimeDesc();
+
     boolean existsBySymbolAndExitTimeIsNull(String symbol);
 
     Optional<PositionOutcome> findFirstBySymbolAndExitTimeIsNull(String symbol);

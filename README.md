@@ -20,11 +20,12 @@ A production-grade Spring Boot service that monitors financial instruments for m
 - ✅ **Ratcheting trailing stop loss** — locks in profit as price moves favourably, never moves against you
 - ✅ **IG position reconciliation** — detects manual closes, keeps DB in sync with live IG positions
 - ✅ REST API for instruments, signals, settings, positions, retrospective analysis, trade testing
+- ✅ Browser dashboard for monitoring, positions, controls, and Telegram checks
 
 ## Deployment
 
 - **AWS Free Tier**: EC2 t3.micro in Dublin (`eu-west-1`) was the primary host until Dec 2026 and is currently shut down while moving provider
-- **CI**: GitHub Actions runs `mvn test` on pushes and pull requests using Java 25
+- **CI**: GitHub Actions tests and builds the dashboard on Node 24 and runs `mvn test` on Java 25
 - **Deploy**: GitHub Actions deploy workflow is paused (manual-only, disabled)
 - See `docs/remote-deployment.md` for full setup (manual or Terraform)
 
@@ -78,7 +79,23 @@ docker-compose logs -f app
 docker-compose down
 ```
 
-The app will be available at `http://localhost:8080`
+Open `http://localhost:8080/` and sign in with `APP_SECURITY_USER` and `APP_SECURITY_PASSWORD`. The dashboard is served by Spring Boot; Node is only used at build time.
+
+### Local dashboard demo (no Docker or PostgreSQL)
+
+With Java 25, Maven, and Node 24 installed, run from the repository root:
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run build
+mvn spring-boot:test-run -Dspring-boot.run.profiles=dashboard-demo
+```
+
+Open `http://127.0.0.1:8080/` and sign in with `demo` / `demo`. The loopback-only demo seeds an in-memory H2 database with sample candles, signals, positions and suppression counts. Controls reset on restart. Polling, live trading, and Telegram delivery are off.
+
+For a real non-Docker deployment, configure PostgreSQL and the application environment, build the frontend as above, then run `mvn clean package` and `java -jar target/market-signals-0.1.0.jar`.
+
+For UI development, `npm --prefix frontend run dev` serves Vite on `http://127.0.0.1:5173` and proxies `/api` to Spring Boot on port 8080. If prompted, use the same Basic Auth credentials. Use the Spring Boot URL to preview production sign-in and asset serving.
 
 ### 4. Receive Alerts via Telegram
 
