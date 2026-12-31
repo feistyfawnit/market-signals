@@ -16,7 +16,7 @@ A production-grade Spring Boot service that monitors financial instruments for m
 - ✅ DeepSeek AI signal enrichment (optional — adds market context to Telegram alerts)
 - ✅ Signal CSV archival with outcome backfill
 - ✅ Auto P&L tracking — positions opened on signal, TP/SL checked hourly, daily markdown report
-- ✅ **IG auto-execution with Telegram inline-keyboard confirmation** — crypto auto-executes (no confirm needed), indices/commodities require manual approve/skip (Jul 2026)
+- ✅ **IG auto-execution with Telegram inline-keyboard confirmation**: SOL/BTC/ETH and S&P 500 auto-execute when eligible; other instruments can require manual approval
 - ✅ **Ratcheting trailing stop loss** — locks in profit as price moves favourably, never moves against you
 - ✅ **IG position reconciliation** — detects manual closes, keeps DB in sync with live IG positions
 - ✅ REST API for instruments, signals, settings, positions, retrospective analysis, trade testing
@@ -24,7 +24,8 @@ A production-grade Spring Boot service that monitors financial instruments for m
 ## Deployment
 
 - **AWS Free Tier**: EC2 t3.micro in Dublin (`eu-west-1`) was the primary host until Dec 2026 and is currently shut down while moving provider
-- **CI/CD**: GitHub Actions deploy workflow (paused: manual-only, disabled)
+- **CI**: GitHub Actions runs `mvn test` on pushes and pull requests using Java 25
+- **Deploy**: GitHub Actions deploy workflow is paused (manual-only, disabled)
 - See `docs/remote-deployment.md` for full setup (manual or Terraform)
 
 ## Tech Stack
@@ -119,7 +120,7 @@ The app comes pre-configured with:
 - **Ethereum (ETHUSDT)** - Binance
 - **Bitcoin Cash (BCHUSDT)** - Binance
 - **DAX 40, FTSE 100, S&P 500, Nasdaq 100** - IG API
-- **Gold, Silver, Oil (Brent)** - IG API (Nasdaq disabled)
+- **Gold, Silver, Oil (Brent)** - IG API
 
 All crypto data is FREE via Binance API (no API key required). Indices/commodities require an IG account.
 
@@ -142,6 +143,8 @@ rsi:
 ```
 
 See [docs/api.md](docs/api.md) for adding instruments via the REST API.
+
+Outbound WebClient requests share the connect and response-read timeouts under `spring.http.reactiveclient` in `application.yml`. Shorter per-operation limits still apply.
 
 ## Signal Types
 

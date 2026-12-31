@@ -16,7 +16,7 @@ Monitored financial instruments (crypto, indices, commodities).
 | `id` | `BIGSERIAL` | PRIMARY KEY | Auto-generated |
 | `symbol` | `VARCHAR(255)` | UNIQUE, NOT NULL | Exchange-specific code (e.g., `BTCUSDT`, `IX.D.DAX.DAILY.IP`) |
 | `name` | `VARCHAR(255)` | NOT NULL | Human-readable name |
-| `source` | `VARCHAR(20)` | NOT NULL | `BINANCE`, `IG`, `FINNHUB` |
+| `source` | `VARCHAR(20)` | NOT NULL | `BINANCE`, `IG`; legacy `FINNHUB` and `TWELVE_DATA` values are readable but not polled |
 | `type` | `VARCHAR(20)` | NOT NULL | `CRYPTO`, `INDEX`, `COMMODITY`, `FX`, `STOCK` |
 | `timeframes` | `VARCHAR(100)` | NOT NULL | Comma-separated (e.g., `15m,1h,4h`) |
 | `enabled` | `BOOLEAN` | NOT NULL DEFAULT `true` | Set `false` to pause monitoring |

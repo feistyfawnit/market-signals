@@ -12,6 +12,7 @@ import com.trading.rsi.service.VolatilityRegimeService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -27,6 +28,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Service
+@ConditionalOnProperty(name = "rsi.polling.enabled", matchIfMissing = true)
 @Slf4j
 @RequiredArgsConstructor
 public class MarketDataPollingService {
@@ -68,7 +70,7 @@ public class MarketDataPollingService {
         
         // Binance instruments: poll at full speed (no weekly data point cap)
         List<Instrument> binanceInstruments = instruments.stream()
-                .filter(i -> i.getSource() != Instrument.DataSource.IG)
+                .filter(i -> i.getSource() == Instrument.DataSource.BINANCE)
                 .toList();
         
         log.debug("Polling {} Binance instruments", binanceInstruments.size());

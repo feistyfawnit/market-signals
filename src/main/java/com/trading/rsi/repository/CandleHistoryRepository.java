@@ -18,8 +18,6 @@ public interface CandleHistoryRepository extends JpaRepository<CandleHistory, Lo
 
     List<CandleHistory> findBySymbolAndTimeframeOrderByCandleTimeDesc(String symbol, String timeframe, Pageable pageable);
 
-    List<CandleHistory> findByCandleTimeBefore(Instant before);
-
     List<CandleHistory> findByCandleTimeBeforeOrderByCandleTimeAsc(Instant before, Pageable pageable);
 
     List<CandleHistory> findBySymbolAndTimeframeAndCandleTimeBetweenOrderByCandleTimeAsc(
@@ -62,8 +60,4 @@ public interface CandleHistoryRepository extends JpaRepository<CandleHistory, Lo
     void trimToLatest(@Param("symbol") String symbol,
                       @Param("timeframe") String timeframe,
                       @Param("keep") int keep);
-
-    @Modifying
-    @Transactional
-    void deleteBySymbol(String symbol);
 }

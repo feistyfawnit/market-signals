@@ -1,7 +1,12 @@
 spring:
   application:
     name: lucid-lynx-market-signals
-  
+
+  http:
+    reactiveclient:
+      connect-timeout: 3s
+      read-timeout: 10s
+
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/market_signals}
     username: ${DATABASE_USER:postgres}
@@ -173,20 +178,9 @@ rsi:
     expansion-threshold: ${VOLATILITY_EXPANSION_THRESHOLD:2.0}  # raised 1.5→2.0 May 2026 — was blocking SOL signals (HIGH_VOLATILITY 9× in 2 days)
     min-instruments: ${VOLATILITY_MIN_INSTRUMENTS:3}           # raised 2→3 — require broader market expansion before suppressing
 
-  timeframes:
-    - 1m
-    - 5m
-    - 1h
-    - 4h
-    - 1d
-
 market:
   binance:
     base-url: https://api.binance.com
-
-  finnhub:
-    api-key: ${FINNHUB_API_KEY:}
-    base-url: https://finnhub.io/api/v1
 
   ig:
     enabled: ${IG_ENABLED:false}
@@ -234,15 +228,6 @@ notifications:
     enabled: ${TELEGRAM_ENABLED:false}
     bot-token: ${TELEGRAM_BOT_TOKEN:}
     chat-ids: ${TELEGRAM_CHAT_IDS:}
-    
-  email:
-    enabled: false
-    smtp:
-      host: ${SMTP_HOST:smtp.gmail.com}
-      port: ${SMTP_PORT:587}
-      username: ${SMTP_USERNAME:}
-      password: ${SMTP_PASSWORD:}
-    to: ${ALERT_EMAIL:}
 
 archive:
   enabled: ${ARCHIVE_ENABLED:true}

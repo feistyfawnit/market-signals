@@ -32,6 +32,10 @@ public class IGMarketDataClient {
 
     private final IGAuthService authService;
 
+    private static final Retry PRICE_RETRY = Retry.backoff(2, Duration.ofSeconds(3))
+            .filter(e -> !(e instanceof WebClientResponseException wcre
+                    && wcre.getStatusCode().is4xxClientError()));
+
     // Circuit breaker: trips when IG allowance/key is exhausted, stops ALL IG API calls
     private final AtomicReference<Instant> circuitOpenUntil = new AtomicReference<>(null);
     private static final Duration CIRCUIT_BREAKER_DURATION = Duration.ofHours(1);
@@ -91,9 +95,7 @@ public class IGMarketDataClient {
                 .header("Version", "1")
                 .retrieve()
                 .bodyToMono(IGPriceResponse.class)
-                .retryWhen(Retry.backoff(2, Duration.ofSeconds(3))
-                        .filter(e -> !(e instanceof WebClientResponseException wcre
-                                && wcre.getStatusCode().is4xxClientError())))
+                .retryWhen(PRICE_RETRY)
                 .map(this::parseCandles)
                 .doOnError(e -> handleIgError(epic, timeframe, e));
     }
@@ -132,9 +134,7 @@ public class IGMarketDataClient {
                 .header("Version", "3")
                 .retrieve()
                 .bodyToMono(IGPriceResponse.class)
-                .retryWhen(Retry.backoff(2, Duration.ofSeconds(3))
-                        .filter(e -> !(e instanceof WebClientResponseException wcre
-                                && wcre.getStatusCode().is4xxClientError())))
+                .retryWhen(PRICE_RETRY)
                 .map(this::parseCandles)
                 .doOnError(e -> handleIgError(epic, timeframe, e));
     }
@@ -175,12 +175,6 @@ public class IGMarketDataClient {
         } else {
             log.warn("IG fetch error for {} {}: {}", epic, timeframe, e.getMessage());
         }
-    }
-
-    // Reset 403 tracking — call after successful session refresh
-    public void resetEpic403Tracking() {
-        epic403Counts.clear();
-        blockedEpics.clear();
     }
 
     private List<Candle> parseCandles(IGPriceResponse response) {

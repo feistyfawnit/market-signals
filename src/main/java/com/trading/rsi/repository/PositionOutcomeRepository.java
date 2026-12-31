@@ -1,7 +1,6 @@
 package com.trading.rsi.repository;
 
 import com.trading.rsi.domain.PositionOutcome;
-import com.trading.rsi.domain.SignalLog;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -19,13 +18,9 @@ public interface PositionOutcomeRepository extends JpaRepository<PositionOutcome
 
     List<PositionOutcome> findByExitTimeIsNotNull();
 
-    List<PositionOutcome> findBySignalTypeAndExitTimeIsNotNull(SignalLog.SignalType signalType);
-
     boolean existsBySymbolAndExitTimeIsNull(String symbol);
 
     Optional<PositionOutcome> findFirstBySymbolAndExitTimeIsNull(String symbol);
-
-    List<PositionOutcome> findByEntryTimeBefore(Instant before);
 
     List<PositionOutcome> findByEntryTimeBeforeOrderByEntryTimeAsc(Instant before, Pageable pageable);
 

@@ -2,8 +2,8 @@ package com.trading.rsi.service;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -20,6 +20,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import static com.trading.rsi.service.TelegramNotificationService.describeFailure;
+
 /**
  * Sends Telegram inline keyboard confirmation messages before live trades are executed.
  * Polls getUpdates every 5s — but ONLY when a confirmation is pending, so idle overhead is zero.
@@ -31,10 +33,9 @@ import java.util.concurrent.TimeoutException;
  */
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class TelegramConfirmationService {
 
-    private final WebClient.Builder webClientBuilder;
+    private final WebClient telegramClient;
     private final TelegramNotificationService telegramNotificationService;
 
     @Value("${notifications.telegram.bot-token:}")
@@ -54,6 +55,12 @@ public class TelegramConfirmationService {
     private final ConcurrentHashMap<String, Pending> pending = new ConcurrentHashMap<>();
     private volatile long lastUpdateId = -1;
 
+    public TelegramConfirmationService(@Qualifier("telegramClient") WebClient telegramClient,
+                                       TelegramNotificationService telegramNotificationService) {
+        this.telegramClient = telegramClient;
+        this.telegramNotificationService = telegramNotificationService;
+    }
+
     /**
      * Polls Telegram getUpdates every 5 seconds.
      * No-op when idle (no pending confirmations or bot not configured).
@@ -63,7 +70,7 @@ public class TelegramConfirmationService {
         if (pending.isEmpty() || botToken.isBlank()) return;
         try {
             String url = "/bot" + botToken + "/getUpdates?timeout=0&offset=" + (lastUpdateId + 1);
-            GetUpdatesResponse response = webClientBuilder.baseUrl("https://api.telegram.org").build()
+            GetUpdatesResponse response = telegramClient
                     .get()
                     .uri(url)
                     .retrieve()
@@ -88,7 +95,7 @@ public class TelegramConfirmationService {
                 }
             }
         } catch (Exception e) {
-            log.error("Telegram callback poll failed: {}", e.getMessage());
+            log.error("Telegram callback poll failed: {}", describeFailure(e));
         }
     }
 
@@ -159,13 +166,8 @@ public class TelegramConfirmationService {
                         Map.of("text", "\u23ed SKIP",    "callback_data", key + ":skip")
                 )))
         );
-        webClientBuilder.baseUrl("https://api.telegram.org").build()
-                .post()
-                .uri("/bot" + botToken + "/sendMessage")
-                .bodyValue(payload)
-                .retrieve()
-                .bodyToMono(String.class)
-                .doOnError(e -> log.error("Failed to send confirmation keyboard: {}", e.getMessage()))
+        post("sendMessage", payload)
+                .doOnError(e -> log.error("Failed to send confirmation keyboard: {}", describeFailure(e)))
                 .onErrorResume(e -> Mono.empty())
                 .subscribe();
     }
@@ -183,28 +185,26 @@ public class TelegramConfirmationService {
                 "message_id", cq.getMessage().getMessageId(),
                 "text", newText
         );
-        webClientBuilder.baseUrl("https://api.telegram.org").build()
-                .post()
-                .uri("/bot" + botToken + "/editMessageText")
-                .bodyValue(payload)
-                .retrieve()
-                .bodyToMono(String.class)
-                .doOnError(e -> log.warn("editMessageText failed: {}", e.getMessage()))
+        post("editMessageText", payload)
+                .doOnError(e -> log.warn("editMessageText failed: {}", describeFailure(e)))
                 .onErrorResume(e -> Mono.empty())
                 .subscribe();
     }
 
     private void answerCallback(String callbackQueryId, String text) {
         if (botToken.isBlank()) return;
-        webClientBuilder.baseUrl("https://api.telegram.org").build()
-                .post()
-                .uri("/bot" + botToken + "/answerCallbackQuery")
-                .bodyValue(Map.of("callback_query_id", callbackQueryId, "text", text))
-                .retrieve()
-                .bodyToMono(String.class)
-                .doOnError(e -> log.warn("answerCallbackQuery failed: {}", e.getMessage()))
+        post("answerCallbackQuery", Map.of("callback_query_id", callbackQueryId, "text", text))
+                .doOnError(e -> log.warn("answerCallbackQuery failed: {}", describeFailure(e)))
                 .onErrorResume(e -> Mono.empty())
                 .subscribe();
+    }
+
+    private Mono<String> post(String method, Map<String, Object> payload) {
+        return telegramClient.post()
+                .uri("/bot" + botToken + "/" + method)
+                .bodyValue(payload)
+                .retrieve()
+                .bodyToMono(String.class);
     }
 
     @Data

@@ -16,11 +16,11 @@
     <artifactId>market-signals</artifactId>
     <version>0.1.0</version>
     <name>LucidLynx Market Signals</name>
-    <description>Multi-indicator market alert service with RSI, Stochastic, anomaly detection, and Polymarket geopolitical monitoring</description>
+    <description>Market alerts from RSI, Stochastic, and trend signals using Binance and IG data</description>
     
     <properties>
         <java.version>25</java.version>
-        <lombok.version>1.18.38</lombok.version>
+        <lombok.version>1.18.42</lombok.version>
     </properties>
     
     <dependencies>
