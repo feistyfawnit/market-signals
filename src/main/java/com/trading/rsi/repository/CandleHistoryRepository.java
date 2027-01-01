@@ -16,6 +16,9 @@ import java.util.List;
 @Repository
 public interface CandleHistoryRepository extends JpaRepository<CandleHistory, Long> {
 
+    @Query("SELECT DISTINCT c.symbol, c.timeframe FROM CandleHistory c")
+    List<Object[]> findDistinctSymbolAndTimeframe();
+
     List<CandleHistory> findBySymbolAndTimeframeOrderByCandleTimeDesc(String symbol, String timeframe, Pageable pageable);
 
     List<CandleHistory> findByCandleTimeBeforeOrderByCandleTimeAsc(Instant before, Pageable pageable);

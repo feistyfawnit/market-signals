@@ -6,11 +6,11 @@ import com.trading.rsi.repository.CandleHistoryRepository;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -33,27 +33,30 @@ public class PriceHistoryService {
 
     @PostConstruct
     void loadFromDatabase() {
-        List<CandleHistory> all = candleHistoryRepository.findAll();
-        if (all.isEmpty()) {
+        List<Object[]> pairs = candleHistoryRepository.findDistinctSymbolAndTimeframe();
+        if (pairs == null || pairs.isEmpty()) {
             log.info("No persisted candle history found — will warm up from API on first poll");
             return;
         }
 
-        // Group by symbol:timeframe and load into memory
-        Map<String, List<CandleHistory>> grouped = new HashMap<>();
-        for (CandleHistory ch : all) {
-            grouped.computeIfAbsent(ch.getSymbol() + ":" + ch.getTimeframe(), k -> new ArrayList<>()).add(ch);
-        }
-
         int keysLoaded = 0;
         int candlesLoaded = 0;
-        for (Map.Entry<String, List<CandleHistory>> entry : grouped.entrySet()) {
-            String key = entry.getKey();
-            List<CandleHistory> rows = entry.getValue().stream()
-                    .sorted((a, b) -> a.getCandleTime().compareTo(b.getCandleTime()))
-                    .toList();
+        for (Object[] pair : pairs) {
+            if (pair == null || pair.length < 2 || pair[0] == null || pair[1] == null) continue;
+            String symbol = pair[0].toString();
+            String timeframe = pair[1].toString();
+            String key = buildKey(symbol, timeframe);
+
+            // Bounded per-(symbol, timeframe) query — only fetch the lookback window needed in memory
+            // instead of loading the entire candle_history table into heap on startup.
+            List<CandleHistory> descRows = candleHistoryRepository
+                    .findBySymbolAndTimeframeOrderByCandleTimeDesc(symbol, timeframe, PageRequest.of(0, MAX_HISTORY_SIZE));
+            if (descRows == null || descRows.isEmpty()) continue;
+
             int skipped = 0;
-            for (CandleHistory row : rows) {
+            // Query returns newest-first; iterate backwards to load oldest → newest.
+            for (int i = descRows.size() - 1; i >= 0; i--) {
+                CandleHistory row = descRows.get(i);
                 Candle candle = Candle.builder()
                         .timestamp(row.getCandleTime())
                         .open(row.getOpen())
@@ -77,7 +80,8 @@ public class PriceHistoryService {
             }
             keysLoaded++;
         }
-        log.info("Candle history loaded from DB: {} symbol/timeframe pairs, {} candles total", keysLoaded, candlesLoaded);
+        log.info("Candle history loaded from DB: {} symbol/timeframe pairs, {} candles total (bounded to {} per pair)",
+                keysLoaded, candlesLoaded, MAX_HISTORY_SIZE);
     }
 
     private void loadCandleIntoMemory(String key, Candle candle) {

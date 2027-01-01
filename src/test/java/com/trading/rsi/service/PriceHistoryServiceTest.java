@@ -1,8 +1,10 @@
 package com.trading.rsi.service;
 
+import com.trading.rsi.domain.CandleHistory;
 import com.trading.rsi.model.Candle;
 import com.trading.rsi.repository.CandleHistoryRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.PageRequest;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -119,5 +121,56 @@ class PriceHistoryServiceTest {
             .volume(BigDecimal.valueOf(1000))
             .timestamp(Instant.now())
             .build();
+    }
+
+    @Test
+    void loadFromDatabase_usesBoundedQueryPerPairAndLoadsChronologically() {
+        Instant t1 = Instant.parse("2026-07-01T10:00:00Z");
+        Instant t2 = Instant.parse("2026-07-01T10:15:00Z");
+        Instant t3 = Instant.parse("2026-07-01T10:30:00Z");
+
+        // Repository returns newest-first (DESC)
+        CandleHistory newest = CandleHistory.builder()
+                .symbol("SOLUSDT").timeframe("15m").candleTime(t3)
+                .open(new BigDecimal("152")).high(new BigDecimal("155"))
+                .low(new BigDecimal("151")).close(new BigDecimal("154"))
+                .volume(new BigDecimal("500")).build();
+        CandleHistory malformed = CandleHistory.builder()
+                .symbol("SOLUSDT").timeframe("15m").candleTime(t2)
+                .open(BigDecimal.ZERO).high(BigDecimal.ZERO)
+                .low(BigDecimal.ZERO).close(BigDecimal.ZERO)
+                .volume(BigDecimal.ONE).build();
+        CandleHistory oldest = CandleHistory.builder()
+                .symbol("SOLUSDT").timeframe("15m").candleTime(t1)
+                .open(new BigDecimal("148")).high(new BigDecimal("151"))
+                .low(new BigDecimal("147")).close(new BigDecimal("150"))
+                .volume(new BigDecimal("400")).build();
+
+        when(candleHistoryRepository.findDistinctSymbolAndTimeframe())
+                .thenReturn(List.<Object[]>of(new Object[]{"SOLUSDT", "15m"}));
+        when(candleHistoryRepository.findBySymbolAndTimeframeOrderByCandleTimeDesc("SOLUSDT", "15m", PageRequest.of(0, 100)))
+                .thenReturn(List.of(newest, malformed, oldest));
+
+        priceHistoryService.loadFromDatabase();
+
+        verify(candleHistoryRepository, never()).findAll();
+        verify(candleHistoryRepository).findBySymbolAndTimeframeOrderByCandleTimeDesc("SOLUSDT", "15m", PageRequest.of(0, 100));
+
+        List<BigDecimal> prices = priceHistoryService.getPriceHistory("SOLUSDT:15m");
+        assertEquals(2, prices.size(), "Malformed zero-OHLC candle should be skipped");
+        assertEquals(0, prices.get(0).compareTo(new BigDecimal("150")), "Oldest valid candle first");
+        assertEquals(0, prices.get(1).compareTo(new BigDecimal("154")), "Newest valid candle last");
+        assertEquals(0, priceHistoryService.getLatestPrice("SOLUSDT").compareTo(new BigDecimal("154")));
+    }
+
+    @Test
+    void loadFromDatabase_noPersistedPairs_doesNotQueryCandles() {
+        when(candleHistoryRepository.findDistinctSymbolAndTimeframe()).thenReturn(List.of());
+
+        priceHistoryService.loadFromDatabase();
+
+        verify(candleHistoryRepository, never()).findAll();
+        verify(candleHistoryRepository, never())
+                .findBySymbolAndTimeframeOrderByCandleTimeDesc(any(), any(), any());
     }
 }

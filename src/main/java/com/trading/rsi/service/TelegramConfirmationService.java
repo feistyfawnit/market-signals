@@ -67,7 +67,7 @@ public class TelegramConfirmationService {
      */
     @Scheduled(fixedDelay = 5000)
     public void pollCallbacks() {
-        if (pending.isEmpty() || botToken.isBlank()) return;
+        if (pending.isEmpty() || botToken == null || botToken.isBlank()) return;
         try {
             String url = "/bot" + botToken + "/getUpdates?timeout=0&offset=" + (lastUpdateId + 1);
             GetUpdatesResponse response = telegramClient
@@ -100,14 +100,17 @@ public class TelegramConfirmationService {
     }
 
     /**
-     * Sends an inline keyboard to Telegram and blocks the calling thread for up to 120s
-     * waiting for a YES/SKIP response. Returns true to execute, false to skip.
-     * If Telegram is not enabled, returns true immediately (auto-execute).
+     * Sends an inline keyboard to Telegram and blocks the calling thread for up to
+     * {@code confirmationTimeoutSeconds} waiting for a CONFIRM/SKIP response.
+     * Returns true to execute, false to skip.
+     * Fail-closed: if Telegram is disabled or missing bot-token/chat-id, logs a warning
+     * and returns false so trades never execute unapproved.
      */
     public boolean awaitConfirmation(String symbol, String direction, BigDecimal price) {
-        if (!telegramNotificationService.isEnabled()) {
-            log.debug("Telegram not enabled — auto-confirming trade {} {}", direction, symbol);
-            return true;
+        if (!telegramNotificationService.isEnabled() || !isConfigured()) {
+            log.warn("Telegram disabled or unconfigured (missing bot-token/chat-id) — rejecting manual approval for {} {}",
+                    direction, symbol);
+            return false;
         }
         String key = UUID.randomUUID().toString();
         Pending p = new Pending(new CompletableFuture<>());
@@ -147,10 +150,22 @@ public class TelegramConfirmationService {
         log.info("Test confirmation keyboard sent for {} {} @ {}", direction, symbol, price);
     }
 
+    private boolean isConfigured() {
+        return botToken != null && !botToken.isBlank() && !resolveChatId().isBlank();
+    }
+
+    private String resolveChatId() {
+        if (chatIds == null || chatIds.isBlank()) return "";
+        return Arrays.stream(chatIds.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isBlank())
+                .findFirst()
+                .orElse("");
+    }
+
     private void sendInlineKeyboard(String symbol, String direction, BigDecimal price, String key, Pending p) {
-        if (botToken.isBlank()) return;
-        String chatId = Arrays.stream(chatIds.split(","))
-                .map(String::trim).filter(s -> !s.isBlank()).findFirst().orElse("");
+        if (botToken == null || botToken.isBlank()) return;
+        String chatId = resolveChatId();
         if (chatId.isBlank()) return;
 
         String emoji = "BUY".equals(direction) ? "\uD83D\uDFE2" : "\uD83D\uDD34";
@@ -177,7 +192,7 @@ public class TelegramConfirmationService {
      * so the user gets a persistent confirmation and can't press the button twice.
      */
     private void finalizeMessage(CallbackQuery cq, Pending p, boolean confirmed) {
-        if (botToken.isBlank() || cq.getMessage() == null || cq.getMessage().getChat() == null) return;
+        if (botToken == null || botToken.isBlank() || cq.getMessage() == null || cq.getMessage().getChat() == null) return;
         String decision = confirmed ? "\n\n\u2705 CONFIRMED \u2014 placing trade\u2026" : "\n\n\u23ed SKIPPED";
         String newText = (p.prompt != null ? p.prompt : "Trade") + decision;
         Map<String, Object> payload = Map.of(
@@ -192,7 +207,7 @@ public class TelegramConfirmationService {
     }
 
     private void answerCallback(String callbackQueryId, String text) {
-        if (botToken.isBlank()) return;
+        if (botToken == null || botToken.isBlank()) return;
         post("answerCallbackQuery", Map.of("callback_query_id", callbackQueryId, "text", text))
                 .doOnError(e -> log.warn("answerCallbackQuery failed: {}", describeFailure(e)))
                 .onErrorResume(e -> Mono.empty())

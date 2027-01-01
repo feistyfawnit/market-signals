@@ -1,6 +1,7 @@
 package com.trading.rsi.service;
 
 import com.trading.rsi.domain.CandleHistory;
+import com.trading.rsi.domain.Instrument;
 import com.trading.rsi.domain.PositionOutcome;
 import com.trading.rsi.domain.SignalLog;
 import com.trading.rsi.event.SignalEvent;
@@ -23,6 +24,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -490,5 +492,105 @@ class PositionOutcomeServiceTest {
 
         verify(positionOutcomeRepository, never()).save(any());
         verify(filterEventCounterService).record("ASSET_CLASS_CONCURRENCY", "ETHUSDT");
+    }
+
+    // ── IG reconciliation (existing + orphaned live deals) ──
+
+    @Test
+    void reconcileWithIg_closesDbPositionMissingFromIg() {
+        PositionOutcome pos = PositionOutcome.builder()
+                .id(20L)
+                .symbol("SOLUSDT")
+                .signalType(SignalLog.SignalType.TREND_BUY_DIP)
+                .entryPrice(new BigDecimal("150"))
+                .entryTime(Instant.now().minus(1, ChronoUnit.HOURS))
+                .tpPrice(new BigDecimal("160"))
+                .slPrice(new BigDecimal("145"))
+                .isLong(true)
+                .igDealId("DEAL-CLOSED-ON-IG")
+                .build();
+
+        when(igTradingService.isIgAvailable()).thenReturn(true);
+        when(igTradingService.fetchOpenIgPositions()).thenReturn(Optional.of(List.of()));
+        when(priceHistoryService.getLatestPrice("SOLUSDT")).thenReturn(new BigDecimal("152"));
+
+        service.reconcileWithIg(List.of(pos));
+
+        assertNotNull(pos.getExitTime());
+        assertEquals(new BigDecimal("152"), pos.getExitPrice());
+        verify(positionOutcomeRepository).save(pos);
+    }
+
+    @Test
+    void reconcileWithIg_linksOrphanedIgDealToMatchingUnlinkedDbPosition() {
+        PositionOutcome unlinked = PositionOutcome.builder()
+                .id(21L)
+                .symbol("SOLUSDT")
+                .signalType(SignalLog.SignalType.TREND_BUY_DIP)
+                .entryPrice(new BigDecimal("150"))
+                .entryTime(Instant.now().minus(5, ChronoUnit.MINUTES))
+                .tpPrice(new BigDecimal("160"))
+                .slPrice(new BigDecimal("145"))
+                .isLong(true)
+                .igDealId(null)
+                .build();
+
+        Instrument sol = Instrument.builder()
+                .symbol("SOLUSDT")
+                .igEpic("CS.D.SOLUSD.TODAY.IP")
+                .build();
+        IGTradingService.OpenIgPosition liveIg = new IGTradingService.OpenIgPosition(
+                "DEAL-ORPHAN-1", "REF-ORPHAN-1", "CS.D.SOLUSD.TODAY.IP",
+                "BUY", new BigDecimal("150.5"), new BigDecimal("8"));
+
+        when(igTradingService.isIgAvailable()).thenReturn(true);
+        when(igTradingService.fetchOpenIgPositions()).thenReturn(Optional.of(List.of(liveIg)));
+        when(instrumentRepository.findBySymbol("SOLUSDT")).thenReturn(Optional.of(sol));
+
+        service.reconcileWithIg(List.of(unlinked));
+
+        assertEquals("DEAL-ORPHAN-1", unlinked.getIgDealId());
+        assertEquals("REF-ORPHAN-1", unlinked.getIgDealRef());
+        assertNull(unlinked.getExitTime());
+        verify(positionOutcomeRepository).save(unlinked);
+        verify(telegramNotificationService).send(contains("Orphaned IG deal linked"), contains("DEAL-ORPHAN-1"));
+    }
+
+    @Test
+    void reconcileWithIg_unmatchedLiveIgPosition_alertsOnceWithoutDuplicating() {
+        IGTradingService.OpenIgPosition liveIg = new IGTradingService.OpenIgPosition(
+                "DEAL-UNTRACKED-9", "REF-9", "IX.D.SPTRD.DAILY.IP",
+                "BUY", new BigDecimal("5500"), new BigDecimal("1"));
+
+        when(igTradingService.isIgAvailable()).thenReturn(true);
+        when(igTradingService.fetchOpenIgPositions()).thenReturn(Optional.of(List.of(liveIg)));
+
+        service.reconcileWithIg(List.of());
+        service.reconcileWithIg(List.of());
+
+        verify(positionOutcomeRepository, never()).save(any());
+        verify(telegramNotificationService, times(1)).send(contains("Untracked IG position"), contains("DEAL-UNTRACKED-9"));
+    }
+
+    @Test
+    void reconcileWithIg_igUnavailable_skipsWithoutClosing() {
+        PositionOutcome pos = PositionOutcome.builder()
+                .id(22L)
+                .symbol("SOLUSDT")
+                .entryPrice(new BigDecimal("150"))
+                .entryTime(Instant.now().minus(1, ChronoUnit.HOURS))
+                .tpPrice(new BigDecimal("160"))
+                .slPrice(new BigDecimal("145"))
+                .isLong(true)
+                .igDealId("DEAL-LIVE-1")
+                .build();
+
+        when(igTradingService.isIgAvailable()).thenReturn(true);
+        when(igTradingService.fetchOpenIgPositions()).thenReturn(Optional.empty());
+
+        service.reconcileWithIg(List.of(pos));
+
+        assertNull(pos.getExitTime());
+        verify(positionOutcomeRepository, never()).save(any());
     }
 }

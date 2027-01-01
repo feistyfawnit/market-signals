@@ -1,6 +1,7 @@
 package com.trading.rsi.service;
 
 import com.trading.rsi.domain.CandleHistory;
+import com.trading.rsi.domain.Instrument;
 import com.trading.rsi.domain.PositionOutcome;
 import com.trading.rsi.domain.SignalLog;
 import com.trading.rsi.event.SignalEvent;
@@ -23,6 +24,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -118,6 +120,10 @@ public class PositionOutcomeService {
 
     @Value("${rsi.demo.trail-distance-mult:1.0}")
     private double trailDistanceMult;
+
+    // Tracks orphan IG dealIds already alerted via Telegram so repeated 10-min reconciliation
+    // cycles don't spam alerts. Pruned whenever a dealId disappears from live IG /positions.
+    private final Set<String> alertedOrphanDealIds = ConcurrentHashMap.newKeySet();
 
     private boolean isQuietHours() {
         if (!quietHoursEnabled) return false;
@@ -256,16 +262,16 @@ public class PositionOutcomeService {
     @Scheduled(cron = "0 */10 * * * *", zone = "UTC")
     public void checkExitConditions() {
         List<PositionOutcome> openPositions = positionOutcomeRepository.findByExitTimeIsNull();
-        if (openPositions.isEmpty()) return;
+        if (!openPositions.isEmpty()) {
+            log.info("Checking exit conditions for {} open positions", openPositions.size());
+            Instant now = Instant.now();
 
-        log.info("Checking exit conditions for {} open positions", openPositions.size());
-        Instant now = Instant.now();
-
-        for (PositionOutcome pos : openPositions) {
-            try {
-                checkAndClosePosition(pos, now);
-            } catch (Exception e) {
-                log.error("Error checking position {} for {}: {}", pos.getId(), pos.getSymbol(), e.getMessage());
+            for (PositionOutcome pos : openPositions) {
+                try {
+                    checkAndClosePosition(pos, now);
+                } catch (Exception e) {
+                    log.error("Error checking position {} for {}: {}", pos.getId(), pos.getSymbol(), e.getMessage());
+                }
             }
         }
 
@@ -358,28 +364,102 @@ public class PositionOutcomeService {
                 oldStop.toPlainString(), newStopLevel.toPlainString(), gainPct.toPlainString());
     }
 
-    private void reconcileWithIg(List<PositionOutcome> openPositions) {
-        List<PositionOutcome> igLinked = openPositions.stream()
-                .filter(p -> p.getIgDealId() != null && p.getExitTime() == null)
-                .toList();
-        if (igLinked.isEmpty()) return;
+    void reconcileWithIg(List<PositionOutcome> openPositions) {
+        if (!igTradingService.isIgAvailable()) return;
 
-        Optional<Set<String>> igDealIdsOpt = igTradingService.fetchOpenIgDealIds();
-        if (igDealIdsOpt.isEmpty()) {
+        Optional<List<IGTradingService.OpenIgPosition>> igPositionsOpt = igTradingService.fetchOpenIgPositions();
+        if (igPositionsOpt.isEmpty()) {
             log.debug("IG unavailable for reconciliation \u2014 skipping");
             return;
         }
 
-        Set<String> igDealIds = igDealIdsOpt.get();
-        for (PositionOutcome pos : igLinked) {
-            if (!igDealIds.contains(pos.getIgDealId())) {
-                log.warn("Position {} ({}) igDealId={} not found in IG \u2014 marking closed (reconciliation)",
-                        pos.getId(), pos.getSymbol(), pos.getIgDealId());
-                BigDecimal exitPrice = priceHistoryService.getLatestPrice(pos.getSymbol());
-                if (exitPrice == null) exitPrice = pos.getEntryPrice();
-                closePosition(pos, exitPrice, Instant.now(), false, false);
+        List<IGTradingService.OpenIgPosition> igPositions = igPositionsOpt.get();
+        Set<String> liveIgDealIds = igPositions.stream()
+                .map(IGTradingService.OpenIgPosition::dealId)
+                .filter(id -> id != null && !id.isBlank())
+                .collect(Collectors.toSet());
+        alertedOrphanDealIds.retainAll(liveIgDealIds);
+
+        List<PositionOutcome> stillOpen = openPositions.stream()
+                .filter(p -> p.getExitTime() == null)
+                .toList();
+
+        // 1. Existing reconciliation: close DB positions whose IG deal is no longer open.
+        Set<String> trackedDealIds = new HashSet<>();
+        for (PositionOutcome pos : stillOpen) {
+            if (pos.getIgDealId() != null) {
+                if (!liveIgDealIds.contains(pos.getIgDealId())) {
+                    log.warn("Position {} ({}) igDealId={} not found in IG \u2014 marking closed (reconciliation)",
+                            pos.getId(), pos.getSymbol(), pos.getIgDealId());
+                    BigDecimal exitPrice = priceHistoryService.getLatestPrice(pos.getSymbol());
+                    if (exitPrice == null) exitPrice = pos.getEntryPrice();
+                    closePosition(pos, exitPrice, Instant.now(), false, false);
+                } else {
+                    trackedDealIds.add(pos.getIgDealId());
+                }
             }
         }
+
+        // 2. Orphan reconciliation: detect live IG positions missing an igDealId link in DB
+        // (e.g., IG accepted the deal but the HTTP response timed out before igDealId was persisted).
+        List<IGTradingService.OpenIgPosition> untrackedIg = igPositions.stream()
+                .filter(ig -> ig.dealId() != null && !ig.dealId().isBlank() && !trackedDealIds.contains(ig.dealId()))
+                .toList();
+        if (untrackedIg.isEmpty()) return;
+
+        List<PositionOutcome> unlinkedOpen = new ArrayList<>(stillOpen.stream()
+                .filter(p -> p.getIgDealId() == null)
+                .toList());
+        Map<String, String> epicCache = new HashMap<>();
+
+        for (IGTradingService.OpenIgPosition ig : untrackedIg) {
+            PositionOutcome match = findMatchingUnlinkedPosition(ig, unlinkedOpen, epicCache);
+            if (match != null) {
+                match.setIgDealId(ig.dealId());
+                if (ig.dealReference() != null && !ig.dealReference().isBlank()) {
+                    match.setIgDealRef(ig.dealReference());
+                }
+                positionOutcomeRepository.save(match);
+                unlinkedOpen.remove(match);
+                trackedDealIds.add(ig.dealId());
+                log.warn("Reconciliation linked orphaned IG deal {} (epic={}, dir={}) to open DB position {} ({})",
+                        ig.dealId(), ig.epic(), ig.direction(), match.getId(), match.getSymbol());
+                telegramNotificationService.send("\uD83D\uDD17 Orphaned IG deal linked",
+                        String.format("Linked live IG deal %s (%s %s) to open DB position #%d (%s)",
+                                ig.dealId(), ig.direction(), ig.epic(), match.getId(), match.getSymbol()));
+            } else {
+                log.error("ORPHAN IG POSITION: Live IG deal {} (epic={}, dir={}, size={}, level={}) has no matching open DB position",
+                        ig.dealId(), ig.epic(), ig.direction(), ig.size(), ig.level());
+                if (alertedOrphanDealIds.add(ig.dealId())) {
+                    telegramNotificationService.send("\u26a0\ufe0f Untracked IG position",
+                            String.format("Live IG deal %s (%s %s, size=%s, level=%s) has no matching open DB position. Trailing/tracking skipped.",
+                                    ig.dealId(), ig.direction(), ig.epic(), ig.size(), ig.level()));
+                }
+            }
+        }
+    }
+
+    private PositionOutcome findMatchingUnlinkedPosition(IGTradingService.OpenIgPosition ig,
+                                                         List<PositionOutcome> unlinkedOpen,
+                                                         Map<String, String> epicCache) {
+        if (ig.epic() == null || ig.epic().isBlank() || ig.direction() == null || ig.direction().isBlank()) {
+            return null;
+        }
+        for (PositionOutcome candidate : unlinkedOpen) {
+            String candidateDirection = Boolean.TRUE.equals(candidate.getIsLong()) ? "BUY" : "SELL";
+            if (!ig.direction().equalsIgnoreCase(candidateDirection)) {
+                continue;
+            }
+            String candidateEpic = epicCache.computeIfAbsent(candidate.getSymbol(), sym ->
+                    instrumentRepository.findBySymbol(sym)
+                            .map(Instrument::getIgEpic)
+                            .filter(e -> e != null && !e.isBlank())
+                            .orElse(sym));
+            if (ig.epic().equalsIgnoreCase(candidateEpic)) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     private static String displayName(String symbol) {

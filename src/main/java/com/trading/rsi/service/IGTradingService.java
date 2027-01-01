@@ -163,10 +163,8 @@ public class IGTradingService {
             return;
         }
 
-        // Determine if we should send the confirmation keyboard.
-        // Skip the keyboard if the instrument has auto-execute enabled.
-        boolean canConfirm = !instrumentAutoExecute
-                && telegramConfirmationService != null
+        // Determine if manual approval is required (skipped when instrument has auto-execute enabled).
+        boolean needsManualApproval = !instrumentAutoExecute
                 && (confirmationOnlyEnabled || (autoExecutionEnabled && requireManualApproval));
 
         // If auto-execution is off and confirmation-only is off, nothing to do
@@ -189,15 +187,21 @@ public class IGTradingService {
             }
         }
 
-        // Send confirmation keyboard if manual approval is required (and instrument not auto-execute)
-        boolean userConfirmed = true;  // default: auto-confirm if no keyboard
-        if (canConfirm) {
+        // Send confirmation keyboard if manual approval is required (and instrument not auto-execute).
+        // Fail-closed: if manual approval is required, trade only proceeds on explicit confirmation.
+        boolean userConfirmed = !needsManualApproval;
+        if (needsManualApproval) {
+            if (telegramConfirmationService == null) {
+                log.warn("Manual approval required for {} {} but TelegramConfirmationService is unavailable — skipping trade",
+                        signal.getSymbol(), direction);
+                return;
+            }
             log.info("Sending confirmation keyboard for {} {} @ {}",
                     signal.getSymbol(), direction, signal.getCurrentPrice());
             boolean confirmed = telegramConfirmationService.awaitConfirmation(
                     signal.getSymbol(), direction, signal.getCurrentPrice());
             if (!confirmed) {
-                log.info("Trade skipped (user/timeout) for {} {}", signal.getSymbol(), signal.getSignalType());
+                log.info("Trade skipped (unapproved/timeout) for {} {}", signal.getSymbol(), signal.getSignalType());
                 return;
             }
             userConfirmed = true;
@@ -566,12 +570,22 @@ public class IGTradingService {
         }
     }
 
+    /** Snapshot of an open position returned by IG GET /positions. */
+    public record OpenIgPosition(
+            String dealId,
+            String dealReference,
+            String epic,
+            String direction,
+            BigDecimal level,
+            BigDecimal size
+    ) {}
+
     /**
-     * Returns the set of deal IDs currently open on IG.
+     * Returns all open positions currently live on IG via a single GET /positions call.
      * Returns Optional.empty() when IG is unavailable or the call fails —
      * callers must treat empty as "do not reconcile", not "no open positions".
      */
-    public Optional<Set<String>> fetchOpenIgDealIds() {
+    public Optional<List<OpenIgPosition>> fetchOpenIgPositions() {
         if (!authService.isEnabled()) return Optional.empty();
         IGAuthService.IGSession session = authService.getSession();
         if (session == null) return Optional.empty();
@@ -588,16 +602,35 @@ public class IGTradingService {
                     .retrieve()
                     .bodyToMono(OtcPositionsResponse.class)
                     .block(Duration.ofSeconds(5));
-            if (response == null || response.getPositions() == null) return Optional.of(Set.of());
-            Set<String> dealIds = response.getPositions().stream()
+            if (response == null || response.getPositions() == null) return Optional.of(List.of());
+            List<OpenIgPosition> positions = response.getPositions().stream()
                     .filter(p -> p.getPosition() != null && p.getPosition().getDealId() != null)
-                    .map(p -> p.getPosition().getDealId())
-                    .collect(Collectors.toSet());
-            return Optional.of(dealIds);
+                    .map(p -> new OpenIgPosition(
+                            p.getPosition().getDealId(),
+                            p.getPosition().getDealReference(),
+                            p.getMarket() != null ? p.getMarket().getEpic() : null,
+                            p.getPosition().getDirection(),
+                            p.getPosition().getLevel(),
+                            p.getPosition().getSize()
+                    ))
+                    .toList();
+            return Optional.of(positions);
         } catch (Exception e) {
             log.error("Failed to fetch open IG positions: {}", e.getMessage());
             return Optional.empty();
         }
+    }
+
+    /**
+     * Returns the set of deal IDs currently open on IG.
+     * Returns Optional.empty() when IG is unavailable or the call fails —
+     * callers must treat empty as "do not reconcile", not "no open positions".
+     */
+    public Optional<Set<String>> fetchOpenIgDealIds() {
+        return fetchOpenIgPositions().map(positions -> positions.stream()
+                .map(OpenIgPosition::dealId)
+                .filter(id -> id != null && !id.isBlank())
+                .collect(Collectors.toSet()));
     }
 
     /** True if IG credentials are configured (independent of whether a live session exists). */
