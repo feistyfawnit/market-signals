@@ -1,11 +1,8 @@
 package com.trading.rsi.service;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
@@ -24,12 +21,13 @@ import static com.trading.rsi.service.TelegramNotificationService.describeFailur
 
 /**
  * Sends Telegram inline keyboard confirmation messages before live trades are executed.
- * Polls getUpdates every 5s — but ONLY when a confirmation is pending, so idle overhead is zero.
+ * Callback queries are dispatched here from {@link TelegramBotCommandService}'s single
+ * {@code getUpdates} polling loop so confirmations and bot commands share one offset.
  *
  * Flow:
- *  1. awaitConfirmation() sends the keyboard and blocks the calling (async) thread ≤120s
- *  2. pollCallbacks() detects the button press and completes the CompletableFuture
- *  3. If no response within 2 min, auto-skips the trade
+ *  1. awaitConfirmation() sends the keyboard and blocks the calling (async) thread
+ *  2. handleCallbackQuery() completes the CompletableFuture when a button is pressed
+ *  3. If no response within timeout, auto-skips the trade
  */
 @Service
 @Slf4j
@@ -53,7 +51,6 @@ public class TelegramConfirmationService {
     private long confirmationTimeoutSeconds;
 
     private final ConcurrentHashMap<String, Pending> pending = new ConcurrentHashMap<>();
-    private volatile long lastUpdateId = -1;
 
     public TelegramConfirmationService(@Qualifier("telegramClient") WebClient telegramClient,
                                        TelegramNotificationService telegramNotificationService) {
@@ -62,46 +59,27 @@ public class TelegramConfirmationService {
     }
 
     /**
-     * Polls Telegram getUpdates every 5 seconds.
-     * No-op when idle (no pending confirmations or bot not configured).
+     * Handles an inline-keyboard callback query dispatched from the shared Telegram poller.
      */
-    @Scheduled(fixedDelay = 5000)
-    public void pollCallbacks() {
-        if (pending.isEmpty() || botToken.isBlank()) return;
-        try {
-            String url = "/bot" + botToken + "/getUpdates?timeout=0&offset=" + (lastUpdateId + 1);
-            GetUpdatesResponse response = telegramClient
-                    .get()
-                    .uri(url)
-                    .retrieve()
-                    .bodyToMono(GetUpdatesResponse.class)
-                    .block();
-            if (response == null || !response.isOk() || response.getResult() == null) return;
-            for (Update update : response.getResult()) {
-                lastUpdateId = Math.max(lastUpdateId, update.getUpdateId());
-                CallbackQuery cq = update.getCallbackQuery();
-                if (cq == null || cq.getData() == null) continue;
-                String data = cq.getData();
-                boolean confirmed = data.endsWith(":confirm");
-                boolean skip = data.endsWith(":skip");
-                if (!confirmed && !skip) continue;
-                String key = data.substring(0, data.lastIndexOf(':'));
-                Pending p = pending.get(key);
-                if (p != null && !p.future.isDone()) {
-                    p.future.complete(confirmed);
-                    answerCallback(cq.getId(), confirmed ? "\u2705 Trade confirmed" : "\u23ed Trade skipped");
-                    finalizeMessage(cq, p, confirmed);
-                    log.info("Trade confirmation received: key={} confirmed={}", key, confirmed);
-                }
-            }
-        } catch (Exception e) {
-            log.error("Telegram callback poll failed: {}", describeFailure(e));
+    public void handleCallbackQuery(String callbackQueryId, String data, Long chatId, Long messageId) {
+        if (data == null) return;
+        boolean confirmed = data.endsWith(":confirm");
+        boolean skip = data.endsWith(":skip");
+        if (!confirmed && !skip) return;
+        String key = data.substring(0, data.lastIndexOf(':'));
+        Pending p = pending.get(key);
+        if (p != null && !p.future.isDone()) {
+            p.future.complete(confirmed);
+            answerCallback(callbackQueryId, confirmed ? "\u2705 Trade confirmed" : "\u23ed Trade skipped");
+            finalizeMessage(chatId, messageId, p, confirmed);
+            log.info("Trade confirmation received: key={} confirmed={}", key, confirmed);
         }
     }
 
     /**
-     * Sends an inline keyboard to Telegram and blocks the calling thread for up to 120s
-     * waiting for a YES/SKIP response. Returns true to execute, false to skip.
+     * Sends an inline keyboard to Telegram and blocks the calling thread for up to
+     * {@code confirmationTimeoutSeconds} waiting for a CONFIRM/SKIP response.
+     * Returns true to execute, false to skip.
      * If Telegram is not enabled, returns true immediately (auto-execute).
      */
     public boolean awaitConfirmation(String symbol, String direction, BigDecimal price) {
@@ -131,7 +109,7 @@ public class TelegramConfirmationService {
     /**
      * Sends the inline keyboard without blocking — for the /test-confirm endpoint.
      * Registers a real pending entry so pressing the button still shows a response in Telegram.
-     * Auto-expires after 2 minutes.
+     * Auto-expires after {@code confirmationTimeoutSeconds}.
      */
     public void sendTestKeyboard(String symbol, String direction, BigDecimal price) {
         if (!telegramNotificationService.isEnabled()) {
@@ -176,13 +154,13 @@ public class TelegramConfirmationService {
      * Rewrites the prompt message to show the decision and strips the inline keyboard,
      * so the user gets a persistent confirmation and can't press the button twice.
      */
-    private void finalizeMessage(CallbackQuery cq, Pending p, boolean confirmed) {
-        if (botToken.isBlank() || cq.getMessage() == null || cq.getMessage().getChat() == null) return;
+    private void finalizeMessage(Long chatId, Long messageId, Pending p, boolean confirmed) {
+        if (botToken.isBlank() || chatId == null || messageId == null) return;
         String decision = confirmed ? "\n\n\u2705 CONFIRMED \u2014 placing trade\u2026" : "\n\n\u23ed SKIPPED";
         String newText = (p.prompt != null ? p.prompt : "Trade") + decision;
         Map<String, Object> payload = Map.of(
-                "chat_id", cq.getMessage().getChat().getId(),
-                "message_id", cq.getMessage().getMessageId(),
+                "chat_id", chatId,
+                "message_id", messageId,
                 "text", newText
         );
         post("editMessageText", payload)
@@ -192,7 +170,7 @@ public class TelegramConfirmationService {
     }
 
     private void answerCallback(String callbackQueryId, String text) {
-        if (botToken.isBlank()) return;
+        if (botToken.isBlank() || callbackQueryId == null) return;
         post("answerCallbackQuery", Map.of("callback_query_id", callbackQueryId, "text", text))
                 .doOnError(e -> log.warn("answerCallbackQuery failed: {}", describeFailure(e)))
                 .onErrorResume(e -> Mono.empty())
@@ -205,39 +183,6 @@ public class TelegramConfirmationService {
                 .bodyValue(payload)
                 .retrieve()
                 .bodyToMono(String.class);
-    }
-
-    @Data
-    private static class GetUpdatesResponse {
-        private boolean ok;
-        private List<Update> result;
-    }
-
-    @Data
-    private static class Update {
-        @JsonProperty("update_id")
-        private long updateId;
-        @JsonProperty("callback_query")
-        private CallbackQuery callbackQuery;
-    }
-
-    @Data
-    private static class CallbackQuery {
-        private String id;
-        private String data;
-        private Message message;
-    }
-
-    @Data
-    private static class Message {
-        @JsonProperty("message_id")
-        private long messageId;
-        private Chat chat;
-    }
-
-    @Data
-    private static class Chat {
-        private long id;
     }
 
     private static class Pending {

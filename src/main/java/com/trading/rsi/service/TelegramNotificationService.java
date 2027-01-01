@@ -11,6 +11,8 @@ import reactor.core.publisher.Mono;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
@@ -37,13 +39,24 @@ public class TelegramNotificationService {
         return enabled && !botToken.isBlank() && !chatIds.isBlank();
     }
 
+    public Set<String> getAllowedChatIds() {
+        if (chatIds == null || chatIds.isBlank()) {
+            return Set.of();
+        }
+        return Arrays.stream(chatIds.split(","))
+                .map(String::trim)
+                .filter(id -> !id.isBlank())
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    public boolean isAllowedChat(long chatId) {
+        return getAllowedChatIds().contains(String.valueOf(chatId));
+    }
+
     public void send(String title, String body) {
         if (!isEnabled()) return;
 
-        String text = title + "\n\n" + body;
-        if (text.length() > MAX_LENGTH) {
-            text = text.substring(0, MAX_LENGTH - 3) + "...";
-        }
+        String text = truncate(title + "\n\n" + body);
 
         List<String> recipients = Arrays.stream(chatIds.split(","))
                 .map(String::trim)
@@ -62,6 +75,30 @@ public class TelegramNotificationService {
                     .onErrorResume(e -> Mono.empty())
                     .subscribe();
         }
+    }
+
+    public void sendPlainText(long chatId, String text) {
+        if (!isEnabled()) return;
+
+        Map<String, Object> payload = Map.of(
+                "chat_id", String.valueOf(chatId),
+                "text", truncate(text)
+        );
+        telegramClient.post()
+                .uri("/bot" + botToken + "/sendMessage")
+                .bodyValue(payload)
+                .retrieve()
+                .bodyToMono(String.class)
+                .doOnError(e -> log.error("Failed to send Telegram reply to {}: {}", chatId, describeFailure(e)))
+                .onErrorResume(e -> Mono.empty())
+                .subscribe();
+    }
+
+    private static String truncate(String text) {
+        if (text.length() > MAX_LENGTH) {
+            return text.substring(0, MAX_LENGTH - 3) + "...";
+        }
+        return text;
     }
 
     static String describeFailure(Throwable error) {
