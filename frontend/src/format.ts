@@ -28,3 +28,20 @@ export function sortedTimeframes(configs: string[]) {
   return [...new Set(configs.flatMap(config => config.split(',').map(tf => tf.trim()).filter(Boolean)))]
     .sort((a, b) => minutes(a) - minutes(b))
 }
+
+type RsiExtreme = { timeframe: string; value: number; tone: 'low' | 'high'; label: string }
+
+export function actionableRsi(readings: Record<string, { rsi?: number }>) {
+  const extremes: Partial<Record<RsiExtreme['tone'], RsiExtreme>> = {}
+  for (const timeframe of sortedTimeframes(Object.keys(readings))) {
+    const value = readings[timeframe].rsi
+    if (value == null) continue
+    const { tone, label } = rsiBand(value)
+    if (tone !== 'low' && tone !== 'high') continue
+    const previous = extremes[tone]
+    if (!previous || (tone === 'low' ? value < previous.value : value > previous.value)) {
+      extremes[tone] = { timeframe, value, tone, label }
+    }
+  }
+  return [extremes.low, extremes.high].filter(reading => reading !== undefined)
+}
